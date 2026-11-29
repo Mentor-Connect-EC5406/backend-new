@@ -115,6 +115,7 @@ export const findMentorUser = (db: D1Database, mentorId: string) =>
 
 export type BookingEmailRow = {
   id: string;
+  status: string;
   scheduled_start: string;
   topic: string | null;
   cancellation_reason: string | null;
@@ -129,7 +130,7 @@ export type BookingEmailRow = {
 export const findBookingForEmail = (db: D1Database, bookingId: string) =>
   db
     .prepare(
-      `SELECT b.id, b.scheduled_start, b.topic, b.cancellation_reason, b.student_id,
+      `SELECT b.id, b.status, b.scheduled_start, b.topic, b.cancellation_reason, b.student_id,
          su.first_name || ' ' || su.last_name AS student_name,
          m.user_id AS mentor_user_id, mu.first_name || ' ' || mu.last_name AS mentor_name,
          s.meeting_url
@@ -143,5 +144,19 @@ export const findBookingForEmail = (db: D1Database, bookingId: string) =>
     .bind(bookingId)
     .first<BookingEmailRow>();
 
-export const rescheduleEmail = (db: D1Database, id: string, at: string) =>
+// CONFIRMED bookings starting in (from, to] whose student has no reminder of this type yet
+export async function findBookingsToRemind(db: D1Database, type: string, from: string, to: string, limit: number) {
+  const { results } = await db
+    .prepare(
+      `SELECT b.id FROM bookings b
+       WHERE b.status = 'CONFIRMED' AND b.scheduled_start > ?2 AND b.scheduled_start <= ?3
+         AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedupe_key = ?1 || ':' || b.id || ':' || b.student_id)
+       ORDER BY b.scheduled_start LIMIT ?4`,
+    )
+    .bind(type, from, to, limit)
+    .all<{ id: string }>();
+  return results.map((r) => r.id);
+}
+
+export const rescheduleEmail =(db: D1Database, id: string, at: string) =>
   db.prepare("UPDATE notifications SET scheduled_at = ? WHERE id = ?").bind(at, id).run();
