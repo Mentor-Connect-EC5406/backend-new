@@ -10,6 +10,7 @@ import { goalController } from "./mentorship/controller/goal.controller";
 import { programController } from "./mentorship/controller/program.controller";
 import { expirePendingPrograms } from "./mentorship/service/program.service";
 import { reportController } from "./analytic/controller/report.controller";
+import { paymentController } from "./payment/controller/payment.controller";
 import { expirePendingBookings } from "./booking/service/booking-expiry.service";
 import { errorHandler, notFoundHandler } from "./exception/error-handler";
 import { nowIso } from "./util/time";
@@ -39,6 +40,7 @@ app.route("/", fileController);
 app.route("/", goalController);
 app.route("/", programController);
 app.route("/", reportController);
+app.route("/", paymentController);
 
 app.onError(errorHandler);
 app.notFound(notFoundHandler);

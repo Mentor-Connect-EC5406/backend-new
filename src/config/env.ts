@@ -10,6 +10,9 @@ export type Env = {
   R2_BUCKET: string;
   R2_ACCESS_KEY_ID: string;
   R2_SECRET_ACCESS_KEY: string;
+  PAYHERE_MERCHANT_ID?: string;
+  PAYHERE_MERCHANT_SECRET?: string;
+  PAYHERE_SANDBOX?: string;
 };
 
 export type AppEnv = {
