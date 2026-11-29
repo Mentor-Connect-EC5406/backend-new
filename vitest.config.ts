@@ -107,6 +107,8 @@ export default defineConfig({
           R2_BUCKET: R2.bucket,
           R2_ACCESS_KEY_ID: R2.keyId,
           R2_SECRET_ACCESS_KEY: R2.secret,
+          PAYHERE_MERCHANT_ID: "1200000",
+          PAYHERE_MERCHANT_SECRET: "test-payhere-secret",
           SES_REGION: SES.region,
           SES_ACCESS_KEY_ID: SES.keyId,
           SES_SECRET_ACCESS_KEY: SES.secret,

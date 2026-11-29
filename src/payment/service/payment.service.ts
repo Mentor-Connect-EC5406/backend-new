@@ -3,6 +3,7 @@ import { createBooking } from "../../booking/service/booking.service";
 import * as bookingRepo from "../../booking/repository/booking.repository";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
+import { paymentEmail } from "../../notification/service/payment-email.service";
 import { md5 } from "../../util/md5";
 import { nowIso } from "../../util/time";
 import { newId } from "../../util/uuid";
@@ -191,7 +192,8 @@ export async function handlePayhereNotify(env: Env, form: Record<string, string>
     status = "PENDING";
   }
 
-  await repo.updateStatusByOrderId(env.DB, orderId, status, payherePaymentId, paidAt, now);
+  const changed = await repo.updateStatusByOrderId(env.DB, orderId, status, payherePaymentId, paidAt, now);
+  if (changed && (status === "PAID" || status === "FAILED")) await paymentEmail(env.DB, status, existing.id);
 }
 
 export async function getPayment(env: Env, user: CurrentUser, id: string): Promise<PaymentResponse> {

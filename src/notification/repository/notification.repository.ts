@@ -158,5 +158,33 @@ export async function findBookingsToRemind(db: D1Database, type: string, from: s
   return results.map((r) => r.id);
 }
 
-export const rescheduleEmail =(db: D1Database, id: string, at: string) =>
+export type PaymentEmailRow = {
+  id: string;
+  student_id: string;
+  amount_cents: number;
+  currency: string;
+  provider_checkout_id: string | null;
+  booking_id: string | null;
+  scheduled_start: string | null;
+  mentor_id: string | null;
+  mentor_name: string | null;
+};
+
+// payment with its booking and mentor; booking_id holds a mentor id when the payment has no booking
+export const findPaymentForEmail = (db: D1Database, paymentId: string) =>
+  db
+    .prepare(
+      `SELECT p.id, p.student_id, p.amount_cents, p.currency, p.provider_checkout_id,
+         b.id AS booking_id, b.scheduled_start, m.id AS mentor_id,
+         mu.first_name || ' ' || mu.last_name AS mentor_name
+       FROM payments p
+       LEFT JOIN bookings b ON b.id = p.booking_id
+       LEFT JOIN mentors m ON m.id = COALESCE(b.mentor_id, p.booking_id)
+       LEFT JOIN users mu ON mu.id = m.user_id
+       WHERE p.id = ?`,
+    )
+    .bind(paymentId)
+    .first<PaymentEmailRow>();
+
+export const rescheduleEmail = (db: D1Database, id: string, at: string) =>
   db.prepare("UPDATE notifications SET scheduled_at = ? WHERE id = ?").bind(at, id).run();
