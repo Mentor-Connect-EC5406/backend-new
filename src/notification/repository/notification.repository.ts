@@ -1,4 +1,4 @@
-import type { NotificationRow } from "../entity/notification.entity";
+import type { EmailOutboxRow, NotificationRow } from "../entity/notification.entity";
 
 export const insertNotification = (db: D1Database, n: NotificationRow) =>
   db
@@ -16,12 +16,12 @@ export async function listForUser(db: D1Database, userId: string, status: string
   const [rows, count] = await db.batch([
     db
       .prepare(
-        `SELECT * FROM notifications WHERE user_id = ?1 AND (?2 IS NULL OR status = ?2)
+        `SELECT * FROM notifications WHERE user_id = ?1 AND channel = 'IN_APP' AND (?2 IS NULL OR status = ?2)
          ORDER BY created_at DESC LIMIT ?3 OFFSET ?4`,
       )
       .bind(userId, status, limit, offset),
     db
-      .prepare("SELECT COUNT(*) AS total FROM notifications WHERE user_id = ?1 AND (?2 IS NULL OR status = ?2)")
+      .prepare("SELECT COUNT(*) AS total FROM notifications WHERE user_id = ?1 AND channel = 'IN_APP' AND (?2 IS NULL OR status = ?2)")
       .bind(userId, status),
   ]);
   return {
@@ -31,7 +31,10 @@ export async function listForUser(db: D1Database, userId: string, status: string
 }
 
 export const findForUser = (db: D1Database, id: string, userId: string) =>
-  db.prepare("SELECT * FROM notifications WHERE id = ? AND user_id = ?").bind(id, userId).first<NotificationRow>();
+  db
+    .prepare("SELECT * FROM notifications WHERE id = ? AND user_id = ? AND channel = 'IN_APP'")
+    .bind(id, userId)
+    .first<NotificationRow>();
 
 export const markRead = (db: D1Database, id: string, now: string) =>
   db
@@ -41,6 +44,60 @@ export const markRead = (db: D1Database, id: string, now: string) =>
 
 export const markAllRead = (db: D1Database, userId: string, now: string) =>
   db
-    .prepare("UPDATE notifications SET status = 'READ', read_at = ? WHERE user_id = ? AND read_at IS NULL")
+    .prepare("UPDATE notifications SET status = 'READ', read_at = ? WHERE user_id = ? AND channel = 'IN_APP' AND read_at IS NULL")
     .bind(now, userId)
     .run();
+
+// email outbox; returns false when the dedupe key was already queued
+export async function insertEmail(db: D1Database, n: NotificationRow): Promise<boolean> {
+  const res = await db
+    .prepare(
+      `INSERT INTO notifications (id, user_id, type, title, message, channel, status, retry_count, dedupe_key, action_path, created_at)
+       VALUES (?, ?, ?, ?, ?, 'EMAIL', 'PENDING', 0, ?, ?, ?)
+       ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
+    )
+    .bind(n.id, n.user_id, n.type, n.title, n.message, n.dedupe_key ?? null, n.action_path ?? null, n.created_at)
+    .run();
+  return res.meta.changes === 1;
+}
+
+export async function findDueEmails(db: D1Database, now: string, limit: number) {
+  const { results } = await db
+    .prepare(
+      `SELECT n.*, u.email, u.first_name FROM notifications n LEFT JOIN users u ON u.id = n.user_id
+       WHERE n.channel = 'EMAIL' AND n.status = 'PENDING' AND (n.scheduled_at IS NULL OR n.scheduled_at <= ?1)
+       ORDER BY n.created_at LIMIT ?2`,
+    )
+    .bind(now, limit)
+    .all<EmailOutboxRow>();
+  return results;
+}
+
+// takes the row for this run, so an overlapping cron run skips it; the lease ends at leaseUntil
+export async function claimEmail(db: D1Database, id: string, now: string, leaseUntil: string): Promise<boolean> {
+  const res = await db
+    .prepare(
+      `UPDATE notifications SET scheduled_at = ?3
+       WHERE id = ?1 AND channel = 'EMAIL' AND status = 'PENDING' AND (scheduled_at IS NULL OR scheduled_at <= ?2)`,
+    )
+    .bind(id, now, leaseUntil)
+    .run();
+  return res.meta.changes === 1;
+}
+
+export const markEmailSent = (db: D1Database, id: string, now: string) =>
+  db.prepare("UPDATE notifications SET status = 'SENT', sent_at = ?, last_error = NULL WHERE id = ?").bind(now, id).run();
+
+// retryAt null marks the email FAILED
+export const markEmailError = (db: D1Database, id: string, retryCount: number, retryAt: string | null, error: string) =>
+  db
+    .prepare(
+      `UPDATE notifications SET retry_count = ?2, scheduled_at = ?3, last_error = ?4,
+         status = CASE WHEN ?3 IS NULL THEN 'FAILED' ELSE 'PENDING' END
+       WHERE id = ?1`,
+    )
+    .bind(id, retryCount, retryAt, error)
+    .run();
+
+export const rescheduleEmail = (db: D1Database, id: string, at: string) =>
+  db.prepare("UPDATE notifications SET scheduled_at = ? WHERE id = ?").bind(at, id).run();
