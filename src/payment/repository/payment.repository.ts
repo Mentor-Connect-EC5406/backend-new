@@ -54,6 +54,7 @@ export async function updateStatusFromPendingByOrderId(
   paidAt: string | null,
   updatedAt: string,
 ): Promise<boolean> {
+  // only a PENDING payment changes, so a late or repeated notify cannot turn PAID into FAILED
   const res = await db
     .prepare(
       `UPDATE payments
@@ -62,7 +63,7 @@ export async function updateStatusFromPendingByOrderId(
     )
     .bind(status, transactionId, paidAt, updatedAt, orderId)
     .run();
-  return (res.meta.changes ?? 0) > 0;
+  return res.meta.changes === 1;
 }
 
 export async function markRefundedById(db: D1Database, id: string, updatedAt: string): Promise<void> {

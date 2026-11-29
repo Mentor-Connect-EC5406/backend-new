@@ -4,6 +4,7 @@ import * as bookingRepo from "../../booking/repository/booking.repository";
 import { createNotification } from "../../notification/service/notification.service";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
+import { paymentEmail } from "../../notification/service/payment-email.service";
 import { md5 } from "../../util/md5";
 import { nowIso } from "../../util/time";
 import { newId } from "../../util/uuid";
@@ -190,6 +191,10 @@ export async function handlePayhereNotify(env: Env, form: Record<string, string>
   const status: PaymentStatus = statusCode === "2" ? "PAID" : "FAILED";
   const paidAt = status === "PAID" ? now : null;
   const changed = await repo.updateStatusFromPendingByOrderId(env.DB, orderId, status, payherePaymentId, paidAt, now);
+
+  if (changed && (status === "PAID" || status === "FAILED")) {
+    await paymentEmail(env.DB, status, existing.id);
+  }
 
   // Confirm the booking only after backend payment verification succeeds
   if (changed && status === "PAID") {
