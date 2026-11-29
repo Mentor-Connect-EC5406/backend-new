@@ -1,5 +1,6 @@
 import { conflict, forbidden, notFound } from "../../exception/api-error";
 import { createNotification } from "../../notification/service/notification.service";
+import { refundEmail } from "../../notification/service/refund-email.service";
 import { offsetOf, toPage, type Page } from "../../util/pagination";
 import { nowIso } from "../../util/time";
 import { newId } from "../../util/uuid";
@@ -46,6 +47,7 @@ export async function requestRefund(env: Env, user: CurrentUser, req: CreateRefu
     title: "Refund requested",
     message: `Your refund request for order ${payment.provider_checkout_id ?? payment.id} is pending review`,
   });
+  await refundEmail(env.DB, "REQUESTED", id);
 
   return toRefundResponse((await repo.findDetailById(env.DB, id))!);
 }
@@ -83,6 +85,7 @@ export async function approveRefund(
     title: "Refund approved & processed",
     message: `Your refund of ${existing.currency} ${(existing.amount_cents / 100).toFixed(2)} has been approved`,
   });
+  await refundEmail(env.DB, "APPROVED", id);
 
   return toRefundResponse((await repo.findDetailById(env.DB, id))!);
 }
@@ -108,6 +111,7 @@ export async function rejectRefund(
       ? `Your refund request was rejected: ${req.adminNote}`
       : "Your refund request was rejected after policy review",
   });
+  await refundEmail(env.DB, "REJECTED", id);
 
   return toRefundResponse((await repo.findDetailById(env.DB, id))!);
 }

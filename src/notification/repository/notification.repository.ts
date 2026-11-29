@@ -186,5 +186,37 @@ export const findPaymentForEmail = (db: D1Database, paymentId: string) =>
     .bind(paymentId)
     .first<PaymentEmailRow>();
 
+export type RefundEmailRow = {
+  id: string;
+  amount_cents: number;
+  reason: string | null;
+  admin_note: string | null;
+  currency: string;
+  order_id: string | null;
+  student_id: string;
+  student_name: string;
+  booking_id: string;
+  scheduled_start: string | null;
+  mentor_name: string | null;
+};
+
+// refund with its payment, student, booking and mentor
+export const findRefundForEmail = (db: D1Database, refundId: string) =>
+  db
+    .prepare(
+      `SELECT r.id, r.amount_cents, r.reason, r.admin_note, p.currency, p.provider_checkout_id AS order_id,
+         p.student_id, su.first_name || ' ' || su.last_name AS student_name,
+         p.booking_id, b.scheduled_start, mu.first_name || ' ' || mu.last_name AS mentor_name
+       FROM refunds r
+       JOIN payments p ON p.id = r.payment_id
+       JOIN users su ON su.id = p.student_id
+       LEFT JOIN bookings b ON b.id = p.booking_id
+       LEFT JOIN mentors m ON m.id = b.mentor_id
+       LEFT JOIN users mu ON mu.id = m.user_id
+       WHERE r.id = ?`,
+    )
+    .bind(refundId)
+    .first<RefundEmailRow>();
+
 export const rescheduleEmail = (db: D1Database, id: string, at: string) =>
   db.prepare("UPDATE notifications SET scheduled_at = ? WHERE id = ?").bind(at, id).run();
