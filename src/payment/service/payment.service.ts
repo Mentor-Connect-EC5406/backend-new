@@ -1,7 +1,6 @@
 import { ApiError, badRequest, conflict, forbidden, notFound } from "../../exception/api-error";
-import { createBooking, formatUtc } from "../../booking/service/booking.service";
+import { confirmBooking, createBooking } from "../../booking/service/booking.service";
 import * as bookingRepo from "../../booking/repository/booking.repository";
-import { createNotification } from "../../notification/service/notification.service";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
 import { paymentEmail } from "../../notification/service/payment-email.service";
@@ -87,7 +86,7 @@ export async function createPayhereCheckout(
     currency = booking.currency || "LKR";
     itemTitle = booking.topic ? `Mentoring Session: ${booking.topic}` : "MentorConnect Mentoring Session";
   } else {
-    const booking = await createBooking(env, user, { slotId: req.slotId!, topic: req.topic });
+    const booking = await createBooking(env, user, { slotId: req.slotId!, topic: req.topic }, { awaitingPayment: true });
     bookingId = booking.id;
     mentorId = booking.mentorId;
     amountCents = booking.priceCents;
@@ -196,31 +195,10 @@ export async function handlePayhereNotify(env: Env, form: Record<string, string>
     await paymentEmail(env.DB, status, existing.id);
   }
 
-  // Confirm the booking only after backend payment verification succeeds
+  // a verified payment confirms the booking and creates the meeting link, the mentor does not accept it
   if (changed && status === "PAID") {
     const booking = await bookingRepo.findById(env.DB, existing.booking_id);
-    if (booking && booking.status === "PENDING") {
-      const meetingUrl = `https://meet.jit.si/mentorconnect-${booking.id.slice(0, 8)}`;
-      const confirmed = await bookingRepo.confirm(env.DB, booking, newId(), meetingUrl, now);
-      if (confirmed) {
-        const message = `Payment verified. Your session on ${formatUtc(booking.scheduled_start)} is confirmed`;
-        await createNotification(env.DB, {
-          userId: booking.student_id,
-          type: "BOOKING_CONFIRMED",
-          title: "Payment & booking confirmed",
-          message,
-        });
-        const mentor = await bookingRepo.findMentor(env.DB, booking.mentor_id);
-        if (mentor) {
-          await createNotification(env.DB, {
-            userId: mentor.user_id,
-            type: "BOOKING_CONFIRMED",
-            title: "Paid session confirmed",
-            message,
-          });
-        }
-      }
-    }
+    if (booking?.status === "PENDING") await confirmBooking(env, booking, "PAYMENT");
   }
 }
 
