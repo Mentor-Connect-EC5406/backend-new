@@ -39,15 +39,17 @@ export async function updateStatusByOrderId(
   transactionId: string | null,
   paidAt: string | null,
   updatedAt: string,
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  // only a PENDING payment changes, so a late or repeated notify cannot turn PAID into FAILED
+  const res = await db
     .prepare(
       `UPDATE payments
        SET status = ?, transaction_id = COALESCE(?, transaction_id), paid_at = COALESCE(?, paid_at), updated_at = ?
-       WHERE provider_checkout_id = ?`,
+       WHERE provider_checkout_id = ? AND status = 'PENDING'`,
     )
     .bind(status, transactionId, paidAt, updatedAt, orderId)
     .run();
+  return res.meta.changes === 1;
 }
 
 export type StudentContact = {
