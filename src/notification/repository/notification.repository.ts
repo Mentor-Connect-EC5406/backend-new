@@ -113,5 +113,35 @@ export const findMentorUser = (db: D1Database, mentorId: string) =>
     .bind(mentorId)
     .first<{ id: string; first_name: string; last_name: string }>();
 
-export const rescheduleEmail =(db: D1Database, id: string, at: string) =>
+export type BookingEmailRow = {
+  id: string;
+  scheduled_start: string;
+  topic: string | null;
+  cancellation_reason: string | null;
+  student_id: string;
+  student_name: string;
+  mentor_user_id: string;
+  mentor_name: string;
+  meeting_url: string | null;
+};
+
+// a booking with both parties and its meeting link, for booking emails
+export const findBookingForEmail = (db: D1Database, bookingId: string) =>
+  db
+    .prepare(
+      `SELECT b.id, b.scheduled_start, b.topic, b.cancellation_reason, b.student_id,
+         su.first_name || ' ' || su.last_name AS student_name,
+         m.user_id AS mentor_user_id, mu.first_name || ' ' || mu.last_name AS mentor_name,
+         s.meeting_url
+       FROM bookings b
+       JOIN users su ON su.id = b.student_id
+       JOIN mentors m ON m.id = b.mentor_id
+       JOIN users mu ON mu.id = m.user_id
+       LEFT JOIN mentoring_sessions s ON s.booking_id = b.id
+       WHERE b.id = ?`,
+    )
+    .bind(bookingId)
+    .first<BookingEmailRow>();
+
+export const rescheduleEmail = (db: D1Database, id: string, at: string) =>
   db.prepare("UPDATE notifications SET scheduled_at = ? WHERE id = ?").bind(at, id).run();

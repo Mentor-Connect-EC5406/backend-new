@@ -1,4 +1,5 @@
 import { ApiError, conflict, forbidden, notFound } from "../../exception/api-error";
+import { bookingEmail } from "../../notification/service/booking-email.service";
 import { createNotification } from "../../notification/service/notification.service";
 import { offsetOf, toPage, type Page } from "../../util/pagination";
 import { nowIso } from "../../util/time";
@@ -109,6 +110,7 @@ export async function createBooking(env: Env, user: CurrentUser, req: CreateBook
     title: "New booking request",
     message: `A student asked for the session on ${formatUtc(row.scheduled_start)}. Accept or decline it`,
   });
+  await bookingEmail(env.DB, "REQUESTED", row.id);
   return detailOf(env.DB, row.id);
 }
 
@@ -147,6 +149,7 @@ export async function acceptBooking(env: Env, user: CurrentUser, id: string): Pr
     if (mentorUser) {
       await createNotification(env.DB, { userId: mentorUser, type: "BOOKING_CONFIRMED", title: "New session booked", message });
     }
+    await bookingEmail(env.DB, "CONFIRMED", id);
   }
   return detailOf(env.DB, id);
 }
@@ -169,6 +172,7 @@ export async function declineBooking(
     title: "Booking declined",
     message: `The mentor declined the session on ${formatUtc(booking.scheduled_start)}`,
   });
+  await bookingEmail(env.DB, "DECLINED", id);
   return detailOf(env.DB, id);
 }
 
