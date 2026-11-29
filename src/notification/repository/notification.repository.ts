@@ -99,5 +99,19 @@ export const markEmailError = (db: D1Database, id: string, retryCount: number, r
     .bind(id, retryCount, retryAt, error)
     .run();
 
-export const rescheduleEmail = (db: D1Database, id: string, at: string) =>
+// recipients for admin emails
+export async function activeAdminIds(db: D1Database): Promise<string[]> {
+  const { results } = await db
+    .prepare("SELECT id FROM users WHERE role = 'ADMIN' AND account_status = 'ACTIVE'")
+    .all<{ id: string }>();
+  return results.map((r) => r.id);
+}
+
+export const findMentorUser = (db: D1Database, mentorId: string) =>
+  db
+    .prepare("SELECT u.id, u.first_name, u.last_name FROM mentors m JOIN users u ON u.id = m.user_id WHERE m.id = ?")
+    .bind(mentorId)
+    .first<{ id: string; first_name: string; last_name: string }>();
+
+export const rescheduleEmail =(db: D1Database, id: string, at: string) =>
   db.prepare("UPDATE notifications SET scheduled_at = ? WHERE id = ?").bind(at, id).run();
