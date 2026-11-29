@@ -12,6 +12,7 @@ import { expirePendingPrograms } from "./mentorship/service/program.service";
 import { reportController } from "./analytic/controller/report.controller";
 import { paymentController } from "./payment/controller/payment.controller";
 import { expirePendingBookings } from "./booking/service/booking-expiry.service";
+import { sendPendingEmails } from "./notification/service/email.service";
 import { errorHandler, notFoundHandler } from "./exception/error-handler";
 import { nowIso } from "./util/time";
 
@@ -50,5 +51,6 @@ export default {
   scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(expirePendingBookings(env));
     ctx.waitUntil(expirePendingPrograms(env.DB));
+    ctx.waitUntil(sendPendingEmails(env));
   },
 } satisfies ExportedHandler<Env>;

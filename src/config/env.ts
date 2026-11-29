@@ -13,6 +13,13 @@ export type Env = {
   PAYHERE_MERCHANT_ID?: string;
   PAYHERE_MERCHANT_SECRET?: string;
   PAYHERE_SANDBOX?: string;
+  // email: emails stay PENDING until SES is configured
+  SES_REGION?: string;
+  SES_ACCESS_KEY_ID?: string;
+  SES_SECRET_ACCESS_KEY?: string;
+  EMAIL_FROM?: string;
+  EMAIL_REPLY_TO?: string;
+  APP_URL?: string;
 };
 
 export type AppEnv = {

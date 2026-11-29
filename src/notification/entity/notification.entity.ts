@@ -11,7 +11,13 @@ export type NotificationRow = {
   sent_at: string | null;
   read_at: string | null;
   created_at: string;
+  dedupe_key?: string | null;
+  action_path?: string | null;
+  last_error?: string | null;
 };
+
+// a due EMAIL row with its recipient
+export type EmailOutboxRow = NotificationRow & { email: string | null; first_name: string | null };
 
 export type MessageRow = {
   id: string;

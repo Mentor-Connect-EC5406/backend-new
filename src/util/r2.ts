@@ -1,5 +1,6 @@
 import type { Env } from "../config/env";
 import { badRequest } from "../exception/api-error";
+import { amzDateOf, sha256Hex, signature } from "./aws-sign";
 import { newId } from "./uuid";
 
 export const UPLOAD_TTL_SECONDS = 300;
@@ -15,17 +16,6 @@ const EXTENSIONS: Record<string, string> = {
 
 export type UploadUrlResponse = { uploadUrl: string; key: string; expiresInSeconds: number };
 
-const enc = new TextEncoder();
-
-const toHex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-
-const sha256Hex = async (s: string) => toHex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
-
-async function hmac(key: ArrayBuffer | Uint8Array, data: string) {
-  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return crypto.subtle.sign("HMAC", k, enc.encode(data));
-}
-
 // RFC 3986 encoding, as SigV4 requires
 const encode = (s: string) =>
   encodeURIComponent(s).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -34,7 +24,7 @@ const encode = (s: string) =>
 async function presign(env: Env, method: "PUT" | "GET" | "HEAD", key: string, contentType?: string) {
   const host = `${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
   const path = `/${env.R2_BUCKET}/${key.split("/").map(encode).join("/")}`;
-  const amzDate = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const amzDate = amzDateOf();
   const scope = `${amzDate.slice(0, 8)}/auto/s3/aws4_request`;
   const signedHeaders = contentType ? "content-type;host" : "host";
   const query = [
@@ -49,10 +39,8 @@ async function presign(env: Env, method: "PUT" | "GET" | "HEAD", key: string, co
   const headers = contentType ? `content-type:${contentType}\nhost:${host}\n` : `host:${host}\n`;
   const canonical = [method, path, query, headers, signedHeaders, "UNSIGNED-PAYLOAD"].join("\n");
   const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, await sha256Hex(canonical)].join("\n");
-
-  let signingKey = await hmac(enc.encode(`AWS4${env.R2_SECRET_ACCESS_KEY}`), amzDate.slice(0, 8));
-  for (const part of ["auto", "s3", "aws4_request"]) signingKey = await hmac(signingKey, part);
-  return `https://${host}${path}?${query}&X-Amz-Signature=${toHex(await hmac(signingKey, stringToSign))}`;
+  const sig = await signature(env.R2_SECRET_ACCESS_KEY, amzDate, "auto", "s3", stringToSign);
+  return `https://${host}${path}?${query}&X-Amz-Signature=${sig}`;
 }
 
 // new key under the prefix plus a presigned PUT url
