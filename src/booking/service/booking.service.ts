@@ -225,6 +225,7 @@ export async function rescheduleBooking(
   if (mentorUser) {
     await createNotification(env.DB, { userId: mentorUser, type: "BOOKING_RESCHEDULED", title: "Booking rescheduled", message });
   }
+  await bookingEmail(env.DB, "RESCHEDULED", row.id, { previousStart: booking.scheduled_start });
   return detailOf(env.DB, row.id);
 }
 
@@ -247,5 +248,6 @@ export async function cancelBooking(
   if (mentorUser) {
     await createNotification(env.DB, { userId: mentorUser, type: "BOOKING_CANCELLED", title: "Booking cancelled", message });
   }
+  await bookingEmail(env.DB, "CANCELLED", id, { cancelledBy: user.role === "MENTOR" ? "MENTOR" : "STUDENT" });
   return detailOf(env.DB, id);
 }
