@@ -1,4 +1,4 @@
-import { ApiError, conflict, forbidden, notFound } from "../../exception/api-error";
+import { ApiError, badRequest, conflict, forbidden, notFound } from "../../exception/api-error";
 import { createBooking } from "../../booking/service/booking.service";
 import * as bookingRepo from "../../booking/repository/booking.repository";
 import type { CurrentUser } from "../../config/current-user";
@@ -22,7 +22,11 @@ function requirePayhereConfig(env: Env): { merchantId: string; merchantSecret: s
   const merchantId = env.PAYHERE_MERCHANT_ID?.trim();
   const merchantSecret = env.PAYHERE_MERCHANT_SECRET?.trim();
   if (!merchantId || !merchantSecret) {
-    throw new ApiError(500, "PayHere is not configured on the server (missing PAYHERE_MERCHANT_ID or PAYHERE_MERCHANT_SECRET)");
+    throw new ApiError(
+      500,
+      "INTERNAL_SERVER_ERROR",
+      "PayHere is not configured on the server (missing PAYHERE_MERCHANT_ID or PAYHERE_MERCHANT_SECRET)",
+    );
   }
   const sandbox = env.PAYHERE_SANDBOX !== "false";
   return { merchantId, merchantSecret, sandbox };
@@ -159,7 +163,7 @@ export async function handlePayhereNotify(env: Env, form: Record<string, string>
   const payherePaymentId = form.payment_id ?? null;
 
   if (!orderId || !md5sig) {
-    throw new ApiError(400, "Missing PayHere notification fields");
+    throw badRequest("Missing PayHere notification fields");
   }
 
   const expectedSig = computePayhereNotifySig(
