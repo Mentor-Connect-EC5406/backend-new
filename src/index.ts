@@ -11,6 +11,7 @@ import { programController } from "./mentorship/controller/program.controller";
 import { expirePendingPrograms } from "./mentorship/service/program.service";
 import { reportController } from "./analytic/controller/report.controller";
 import { paymentController } from "./payment/controller/payment.controller";
+import { refundController } from "./payment/controller/refund.controller";
 import { expirePendingBookings } from "./booking/service/booking-expiry.service";
 import { queueSessionReminders } from "./notification/service/booking-email.service";
 import { sendPendingEmails } from "./notification/service/email.service";
@@ -43,6 +44,7 @@ app.route("/", goalController);
 app.route("/", programController);
 app.route("/", reportController);
 app.route("/", paymentController);
+app.route("/", refundController);
 
 app.onError(errorHandler);
 app.notFound(notFoundHandler);

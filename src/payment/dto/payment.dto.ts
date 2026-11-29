@@ -5,13 +5,12 @@ export const createPayhereCheckoutSchema = z
   .object({
     bookingId: z.string().uuid("must be a valid UUID").optional(),
     slotId: z.string().uuid("must be a valid UUID").optional(),
-    mentorId: z.string().uuid("must be a valid UUID").optional(),
     topic: z.string().trim().max(200).optional(),
     returnUrl: z.string().url("must be a valid URL").optional(),
     cancelUrl: z.string().url("must be a valid URL").optional(),
   })
-  .refine((v) => Boolean(v.bookingId || v.slotId || v.mentorId), {
-    message: "bookingId, slotId, or mentorId is required",
+  .refine((v) => Boolean(v.bookingId || v.slotId), {
+    message: "bookingId or slotId is required",
   });
 
 export type CreatePayhereCheckoutRequest = z.infer<typeof createPayhereCheckoutSchema>;

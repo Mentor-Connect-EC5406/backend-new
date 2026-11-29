@@ -32,21 +32,43 @@ export async function findByOrderId(db: D1Database, orderId: string): Promise<Pa
   return db.prepare("SELECT * FROM payments WHERE provider_checkout_id = ?").bind(orderId).first<PaymentRow>();
 }
 
-export async function updateStatusByOrderId(
+export async function findLatestByBookingId(db: D1Database, bookingId: string): Promise<PaymentRow | null> {
+  return db
+    .prepare("SELECT * FROM payments WHERE booking_id = ? ORDER BY created_at DESC LIMIT 1")
+    .bind(bookingId)
+    .first<PaymentRow>();
+}
+
+export async function findPaidByBookingId(db: D1Database, bookingId: string): Promise<PaymentRow | null> {
+  return db
+    .prepare("SELECT * FROM payments WHERE booking_id = ? AND status = 'PAID' LIMIT 1")
+    .bind(bookingId)
+    .first<PaymentRow>();
+}
+
+export async function updateStatusFromPendingByOrderId(
   db: D1Database,
   orderId: string,
   status: PaymentStatus,
   transactionId: string | null,
   paidAt: string | null,
   updatedAt: string,
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  const res = await db
     .prepare(
       `UPDATE payments
        SET status = ?, transaction_id = COALESCE(?, transaction_id), paid_at = COALESCE(?, paid_at), updated_at = ?
-       WHERE provider_checkout_id = ?`,
+       WHERE provider_checkout_id = ? AND status = 'PENDING'`,
     )
     .bind(status, transactionId, paidAt, updatedAt, orderId)
+    .run();
+  return (res.meta.changes ?? 0) > 0;
+}
+
+export async function markRefundedById(db: D1Database, id: string, updatedAt: string): Promise<void> {
+  await db
+    .prepare("UPDATE payments SET status = 'REFUNDED', updated_at = ? WHERE id = ? AND status = 'PAID'")
+    .bind(updatedAt, id)
     .run();
 }
 

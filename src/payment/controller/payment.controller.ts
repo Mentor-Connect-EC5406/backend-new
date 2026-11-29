@@ -24,6 +24,10 @@ paymentController.post("/api/payments/payhere/notify", async (c) => {
   return c.text("OK", 200);
 });
 
+paymentController.get("/api/bookings/:bookingId/payment", authenticate, async (c) => {
+  return c.json(await payments.getPaymentByBooking(c.env, c.get("user"), c.req.param("bookingId")), 200);
+});
+
 paymentController.get("/api/payments/:id", authenticate, async (c) => {
   return c.json(await payments.getPayment(c.env, c.get("user"), c.req.param("id")), 200);
 });

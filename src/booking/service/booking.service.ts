@@ -16,6 +16,7 @@ import {
 } from "../dto/booking.dto";
 import type { BookingRow } from "../entity/booking.entity";
 import * as repo from "../repository/booking.repository";
+import * as paymentRepo from "../../payment/repository/payment.repository";
 
 const RESPONSE_HOURS = 24;
 const CHANGE_LIMIT_HOURS = 12;
@@ -135,6 +136,11 @@ export async function acceptBooking(env: Env, user: CurrentUser, id: string): Pr
   const booking = await loadForParty(env.DB, id, user, ["MENTOR"]);
   if (booking.status === "CONFIRMED") return detailOf(env.DB, id);
   if (booking.status !== "PENDING") throw conflict("Booking is not PENDING");
+
+  const latestPayment = await paymentRepo.findLatestByBookingId(env.DB, booking.id);
+  if (latestPayment && latestPayment.status !== "PAID") {
+    throw conflict("Payment must be completed before accepting this booking");
+  }
 
   const now = nowIso();
   if (booking.expires_at && booking.expires_at <= now) throw conflict("Booking has expired");

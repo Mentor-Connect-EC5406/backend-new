@@ -1,6 +1,7 @@
 import { ApiError, badRequest, conflict, forbidden, notFound } from "../../exception/api-error";
-import { createBooking } from "../../booking/service/booking.service";
+import { createBooking, formatUtc } from "../../booking/service/booking.service";
 import * as bookingRepo from "../../booking/repository/booking.repository";
+import { createNotification } from "../../notification/service/notification.service";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
 import { md5 } from "../../util/md5";
@@ -63,7 +64,7 @@ export async function createPayhereCheckout(
 ): Promise<PayhereCheckoutResponse> {
   const { merchantId, merchantSecret, sandbox } = requirePayhereConfig(env);
 
-  let bookingId: string | null = null;
+  let bookingId: string;
   let mentorId: string;
   let amountCents: number;
   let currency: string;
@@ -73,25 +74,24 @@ export async function createPayhereCheckout(
     const booking = await bookingRepo.findById(env.DB, req.bookingId);
     if (!booking) throw notFound("Booking not found");
     if (booking.student_id !== user.id) throw forbidden("Not allowed for this booking");
+    if (booking.status === "CANCELLED" || booking.status === "RESCHEDULED" || booking.status === "COMPLETED" || booking.status === "NO_SHOW") {
+      throw conflict("This booking cannot be paid");
+    }
+    const alreadyPaid = await repo.findPaidByBookingId(env.DB, booking.id);
+    if (alreadyPaid) throw conflict("This booking has already been paid");
+
     bookingId = booking.id;
     mentorId = booking.mentor_id;
     amountCents = booking.price_cents;
     currency = booking.currency || "LKR";
     itemTitle = booking.topic ? `Mentoring Session: ${booking.topic}` : "MentorConnect Mentoring Session";
-  } else if (req.slotId) {
-    const booking = await createBooking(env, user, { slotId: req.slotId, topic: req.topic });
+  } else {
+    const booking = await createBooking(env, user, { slotId: req.slotId!, topic: req.topic });
     bookingId = booking.id;
     mentorId = booking.mentorId;
     amountCents = booking.priceCents;
     currency = booking.currency || "LKR";
     itemTitle = booking.topic ? `Mentoring Session: ${booking.topic}` : `Session with ${booking.mentorName ?? "Mentor"}`;
-  } else {
-    const mentor = await repo.findMentorPricing(env.DB, req.mentorId!);
-    if (!mentor) throw notFound("Mentor not found");
-    mentorId = mentor.id;
-    amountCents = mentor.hourly_rate_cents;
-    currency = mentor.currency || "LKR";
-    itemTitle = `Mentoring Session with ${mentor.name}`;
   }
 
   if (amountCents <= 0) {
@@ -105,7 +105,7 @@ export async function createPayhereCheckout(
 
   const row: PaymentRow = {
     id: paymentId,
-    booking_id: bookingId ?? mentorId,
+    booking_id: bookingId,
     student_id: user.id,
     amount_cents: amountCents,
     currency,
@@ -182,16 +182,41 @@ export async function handlePayhereNotify(env: Env, form: Record<string, string>
   if (!existing) throw notFound("Payment order not found");
 
   const now = nowIso();
-  let status: PaymentStatus = "FAILED";
-  let paidAt: string | null = null;
-  if (statusCode === "2") {
-    status = "PAID";
-    paidAt = now;
-  } else if (statusCode === "0") {
-    status = "PENDING";
+  // PayHere status codes: 2 = success, 0 = pending, -1 = canceled, -2 = failed, -3 = chargedback
+  if (statusCode === "0") {
+    return;
   }
 
-  await repo.updateStatusByOrderId(env.DB, orderId, status, payherePaymentId, paidAt, now);
+  const status: PaymentStatus = statusCode === "2" ? "PAID" : "FAILED";
+  const paidAt = status === "PAID" ? now : null;
+  const changed = await repo.updateStatusFromPendingByOrderId(env.DB, orderId, status, payherePaymentId, paidAt, now);
+
+  // Confirm the booking only after backend payment verification succeeds
+  if (changed && status === "PAID") {
+    const booking = await bookingRepo.findById(env.DB, existing.booking_id);
+    if (booking && booking.status === "PENDING") {
+      const meetingUrl = `https://meet.jit.si/mentorconnect-${booking.id.slice(0, 8)}`;
+      const confirmed = await bookingRepo.confirm(env.DB, booking, newId(), meetingUrl, now);
+      if (confirmed) {
+        const message = `Payment verified. Your session on ${formatUtc(booking.scheduled_start)} is confirmed`;
+        await createNotification(env.DB, {
+          userId: booking.student_id,
+          type: "BOOKING_CONFIRMED",
+          title: "Payment & booking confirmed",
+          message,
+        });
+        const mentor = await bookingRepo.findMentor(env.DB, booking.mentor_id);
+        if (mentor) {
+          await createNotification(env.DB, {
+            userId: mentor.user_id,
+            type: "BOOKING_CONFIRMED",
+            title: "Paid session confirmed",
+            message,
+          });
+        }
+      }
+    }
+  }
 }
 
 export async function getPayment(env: Env, user: CurrentUser, id: string): Promise<PaymentResponse> {
@@ -201,4 +226,12 @@ export async function getPayment(env: Env, user: CurrentUser, id: string): Promi
     throw forbidden("Not allowed for this payment");
   }
   return toPaymentResponse(row);
+}
+
+export async function getPaymentByBooking(env: Env, user: CurrentUser, bookingId: string): Promise<PaymentResponse | null> {
+  const booking = await bookingRepo.findById(env.DB, bookingId);
+  if (!booking) throw notFound("Booking not found");
+  if (user.role === "STUDENT" && booking.student_id !== user.id) throw forbidden("Not allowed for this booking");
+  const row = await repo.findLatestByBookingId(env.DB, bookingId);
+  return row ? toPaymentResponse(row) : null;
 }
