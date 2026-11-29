@@ -1,5 +1,5 @@
 import * as repo from "../repository/notification.repository";
-import { type NewEmail, queueEmail } from "./email.service";
+import { type NewEmail, queueAll } from "./email.service";
 
 // frontend pages the email buttons open, as in web-UI src/app/paths.ts
 export const EMAIL_PATHS = {
@@ -9,17 +9,6 @@ export const EMAIL_PATHS = {
   mentorAvailability: "/mentor/availability",
   adminVerification: "/admin/verification",
 };
-
-// an email problem must never fail the request that triggered it
-async function queueAll(db: D1Database, emails: NewEmail[]) {
-  for (const e of emails) {
-    try {
-      await queueEmail(db, e);
-    } catch (err) {
-      console.error(`email ${e.type} for ${e.userId} not queued: ${String(err)}`);
-    }
-  }
-}
 
 async function lookup<T>(fn: () => Promise<T>): Promise<T | null> {
   try {

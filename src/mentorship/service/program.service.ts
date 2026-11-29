@@ -3,6 +3,13 @@ import { badRequest, conflict, forbidden, notFound } from "../../exception/api-e
 import * as mentors from "../../mentor/repository/mentor.repository";
 import { isPublicMentor } from "../../mentor/service/mentor.service";
 import { createNotification } from "../../notification/service/notification.service";
+import {
+  type ProgramForEmail,
+  programEmail,
+  taskAssignedEmail,
+  taskDoneEmail,
+  taskUpdatedEmail,
+} from "../../notification/service/program-email.service";
 import { offsetOf, toPage, type Page } from "../../util/pagination";
 import { nowIso } from "../../util/time";
 import { newId } from "../../util/uuid";
@@ -122,6 +129,29 @@ function requireActive(p: ProgramDetailRow) {
 const notify = (db: D1Database, userId: string, type: string, title: string, message: string) =>
   createNotification(db, { userId, type, title, message });
 
+function forEmail(p: ProgramDetailRow): ProgramForEmail {
+  const { studentName, mentorName } = toProgram(p);
+  return {
+    id: p.id,
+    title: p.title,
+    startDate: p.start_date,
+    durationMonths: p.duration_months,
+    studentId: p.student_id,
+    studentName,
+    mentorUserId: p.mentor_user_id,
+    mentorName,
+  };
+}
+
+const taskForEmail = (t: TaskRow) => ({
+  id: t.id,
+  title: t.title,
+  dueDate: t.due_date,
+  priority: t.priority,
+  status: t.status,
+  updatedAt: t.updated_at,
+});
+
 export async function requestProgram(db: D1Database, me: CurrentUser, req: CreateProgramRequest): Promise<ProgramResponse> {
   const mentor = await mentors.findWithUserById(db, req.mentorId);
   if (!mentor || !isPublicMentor(mentor)) throw notFound("Mentor not found");
@@ -153,6 +183,7 @@ export async function requestProgram(db: D1Database, me: CurrentUser, req: Creat
   }
   const program = await load(db, id);
   await notify(db, mentor.user_id, "PROGRAM_REQUESTED", "New mentorship request", `${toProgram(program).studentName} requested "${program.title}" for ${program.duration_months} months`);
+  await programEmail(db, "REQUESTED", forEmail(program));
   return toProgram(program);
 }
 
@@ -184,6 +215,7 @@ export async function accept(db: D1Database, me: CurrentUser, id: string): Promi
   requireSide(me, p, "MENTOR");
   const updated = await move(db, p, ["PENDING"], "ACTIVE");
   await notify(db, p.student_id, "PROGRAM_ACCEPTED", "Mentorship request accepted", `${toProgram(p).mentorName} accepted "${p.title}", starting ${p.start_date}`);
+  await programEmail(db, "ACCEPTED", forEmail(p));
   return toProgram(updated);
 }
 
@@ -192,6 +224,7 @@ export async function decline(db: D1Database, me: CurrentUser, id: string): Prom
   requireSide(me, p, "MENTOR");
   const updated = await move(db, p, ["PENDING"], "DECLINED");
   await notify(db, p.student_id, "PROGRAM_DECLINED", "Mentorship request declined", `${toProgram(p).mentorName} declined "${p.title}"`);
+  await programEmail(db, "DECLINED", forEmail(p));
   return toProgram(updated);
 }
 
@@ -203,12 +236,14 @@ export async function changeStatus(db: D1Database, me: CurrentUser, id: string, 
     if (side !== "MENTOR") throw forbidden("Only the mentor can complete a program");
     const updated = await move(db, p, ["ACTIVE"], "COMPLETED");
     await notify(db, p.student_id, "PROGRAM_COMPLETED", "Program completed", `${names.mentorName} marked "${p.title}" as completed`);
+    await programEmail(db, "COMPLETED", forEmail(p));
     return toProgram(updated);
   }
   // a mentor declines a PENDING request instead of cancelling it
   const updated = await move(db, p, side === "STUDENT" ? ["PENDING", "ACTIVE"] : ["ACTIVE"], "CANCELLED");
   const [userId, by] = side === "STUDENT" ? [p.mentor_user_id, names.studentName] : [p.student_id, names.mentorName];
   await notify(db, userId, "PROGRAM_CANCELLED", "Program cancelled", `${by} cancelled "${p.title}"`);
+  await programEmail(db, "CANCELLED", forEmail(p), side);
   return toProgram(updated);
 }
 
@@ -217,6 +252,7 @@ export async function expirePendingPrograms(db: D1Database): Promise<void> {
   for (const p of await repo.findPendingStarted(db, today(), 100)) {
     if (!(await repo.changeStatus(db, p.id, ["PENDING"], "CANCELLED", nowIso()))) continue;
     await notify(db, p.student_id, "PROGRAM_CANCELLED", "Mentorship request expired", `"${p.title}" was not accepted before ${p.start_date} and was cancelled`);
+    await programEmail(db, "EXPIRED", forEmail(p));
   }
 }
 
@@ -290,6 +326,7 @@ export async function addTask(db: D1Database, me: CurrentUser, goalId: string, r
     updated_at: now,
   };
   await repo.insertTask(db, task);
+  await taskAssignedEmail(db, forEmail(program), taskForEmail(task));
   return toTask(task);
 }
 
@@ -318,6 +355,7 @@ export async function updateTask(db: D1Database, me: CurrentUser, id: string, re
     updated_at: nowIso(),
   };
   await repo.updateTask(db, updated);
+  await taskUpdatedEmail(db, forEmail(program), taskForEmail(updated));
   return toTask(updated);
 }
 
@@ -327,6 +365,7 @@ export async function changeTaskStatus(db: D1Database, me: CurrentUser, id: stri
   requireActive(program);
   const updated: TaskRow = { ...task, status: req.status, updated_at: nowIso() };
   await repo.updateTask(db, updated);
+  if (req.status === "DONE" && task.status !== "DONE") await taskDoneEmail(db, forEmail(program), taskForEmail(updated));
   return toTask(updated);
 }
 

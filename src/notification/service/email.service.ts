@@ -44,6 +44,17 @@ export async function queueEmail(db: D1Database, e: NewEmail): Promise<boolean> 
   });
 }
 
+// an email problem must never fail the request that triggered it
+export async function queueAll(db: D1Database, emails: NewEmail[]) {
+  for (const e of emails) {
+    try {
+      await queueEmail(db, e);
+    } catch (err) {
+      console.error(`email ${e.type} for ${e.userId} not queued: ${String(err)}`);
+    }
+  }
+}
+
 // cron: sends due emails one by one, retries with backoff, FAILED after MAX_EMAIL_ATTEMPTS
 export async function sendPendingEmails(env: Env): Promise<void> {
   if (!sesConfigured(env)) return;
