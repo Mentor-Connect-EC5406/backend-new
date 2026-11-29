@@ -1,6 +1,7 @@
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
 import { badRequest, conflict, notFound } from "../../exception/api-error";
+import { verificationReviewedEmail, verificationSubmittedEmails } from "../../notification/service/account-email.service";
 import { type Page, offsetOf, toPage } from "../../util/pagination";
 import { MB, createUpload, downloadUrl, requireUploaded, type UploadUrlResponse } from "../../util/r2";
 import { nowIso } from "../../util/time";
@@ -59,6 +60,7 @@ export async function submit(
   await requireUploaded(env, req.documentKey, "documentKey", DOCUMENT_MAX_BYTES);
   const id = newId();
   await repo.insert(db, id, mentor.id, req.documentKey, nowIso());
+  await verificationSubmittedEmails(db, id, mentor.id);
   return toResponse((await repo.findById(db, id))!);
 }
 
@@ -89,6 +91,7 @@ export async function review(
     reviewNote: req.reviewNote ?? null,
     now: nowIso(),
   });
+  await verificationReviewedEmail(db, { id, mentorId: v.mentor_id, status: req.status, reviewNote: req.reviewNote ?? null });
   return toResponse((await repo.findById(db, id))!);
 }
 

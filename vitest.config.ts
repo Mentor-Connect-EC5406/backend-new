@@ -14,8 +14,9 @@ const objects = new Map<string, { body: Uint8Array; type: string }>();
 const SES = { region: "ap-southeast-2", keyId: "test-ses-key-id", secret: "test-ses-secret" };
 const SES_HOST = `email.${SES.region}.amazonaws.com`;
 // fake SES: sent emails are kept here; tests read them and set the next response through https://ses.test
-const sesSent: unknown[] = [];
-let sesFailures: number[] = [];
+// test files run in parallel, so tests read and fail emails by recipient address
+const sesSent: { Destination: { ToAddresses: string[] } }[] = [];
+const sesFailures = new Map<string, number[]>();
 
 const hex = (b: Buffer) => b.toString("hex");
 const encode = (s: string) =>
@@ -76,21 +77,18 @@ async function outbound(req: Request): Promise<Response> {
   if (url.host === SES_HOST && req.method === "POST" && url.pathname === "/v2/email/outbound-emails") {
     const body = await req.text();
     if (!validSesSignature(req, url, body)) return Response.json({ message: "SignatureDoesNotMatch" }, { status: 403 });
-    const status = sesFailures.shift();
+    const email = JSON.parse(body) as (typeof sesSent)[number];
+    const status = sesFailures.get(email.Destination.ToAddresses[0]!)?.shift();
     if (status) return Response.json({ message: `fake SES error ${status}` }, { status });
-    sesSent.push(JSON.parse(body));
+    sesSent.push(email);
     return Response.json({ MessageId: `fake-${sesSent.length}` });
   }
   if (url.host === "ses.test") {
-    // GET /sent lists sent emails, DELETE /sent clears them, POST /fail with [500, 429] queues error responses
-    if (url.pathname === "/sent" && req.method === "GET") return Response.json(sesSent);
-    if (url.pathname === "/sent" && req.method === "DELETE") {
-      sesSent.length = 0;
-      sesFailures = [];
-      return new Response(null, { status: 204 });
-    }
+    // GET /sent?to= lists emails sent to an address, POST /fail?to= with [500, 429] queues error responses for it
+    const to = url.searchParams.get("to") ?? "";
+    if (url.pathname === "/sent" && req.method === "GET") return Response.json(sesSent.filter((e) => e.Destination.ToAddresses.includes(to)));
     if (url.pathname === "/fail" && req.method === "POST") {
-      sesFailures = (await req.json()) as number[];
+      sesFailures.set(to, (await req.json()) as number[]);
       return new Response(null, { status: 204 });
     }
   }
