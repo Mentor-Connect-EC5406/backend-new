@@ -1,4 +1,5 @@
 import type { BookingDetailRow, BookingRow, MentorRow, SlotRow } from "../entity/booking.entity";
+import type { Meeting } from "../service/meeting.service";
 
 export const findById = (db: D1Database, id: string) =>
   db.prepare("SELECT * FROM bookings WHERE id = ?").bind(id).first<BookingRow>();
@@ -32,6 +33,19 @@ export const findMentor = (db: D1Database, id: string) =>
     )
     .bind(id)
     .first<MentorRow>();
+
+// both people of a booking, invited to the calendar event behind the meeting link
+export async function findParticipantEmails(db: D1Database, b: BookingRow): Promise<string[]> {
+  const row = await db
+    .prepare(
+      `SELECT su.email AS student_email, mu.email AS mentor_email
+       FROM users su, mentors m JOIN users mu ON mu.id = m.user_id
+       WHERE su.id = ?1 AND m.id = ?2`,
+    )
+    .bind(b.student_id, b.mentor_id)
+    .first<{ student_email: string; mentor_email: string }>();
+  return row ? [row.student_email, row.mentor_email] : [];
+}
 
 export const findMentorIdByUser = async (db: D1Database, userId: string) =>
   (await db.prepare("SELECT id FROM mentors WHERE user_id = ?").bind(userId).first<{ id: string }>())?.id ?? null;
@@ -102,7 +116,7 @@ export async function insertWithHold(db: D1Database, b: BookingRow, slotVersion:
 }
 
 // PENDING (not expired) to CONFIRMED, slot BOOKED, session created; safe to repeat
-export async function confirm(db: D1Database, b: BookingRow, sessionId: string, meetingUrl: string, now: string) {
+export async function confirm(db: D1Database, b: BookingRow, sessionId: string, meeting: Meeting, now: string) {
   const [update] = await db.batch([
     db
       .prepare(
@@ -119,9 +133,9 @@ export async function confirm(db: D1Database, b: BookingRow, sessionId: string, 
     db
       .prepare(
         `INSERT OR IGNORE INTO mentoring_sessions (id, booking_id, meeting_url, meeting_provider, status, created_at, updated_at)
-         SELECT ?1, ?2, ?3, 'JITSI', 'SCHEDULED', ?4, ?4 WHERE (SELECT status FROM bookings WHERE id = ?2) = 'CONFIRMED'`,
+         SELECT ?1, ?2, ?3, ?5, 'SCHEDULED', ?4, ?4 WHERE (SELECT status FROM bookings WHERE id = ?2) = 'CONFIRMED'`,
       )
-      .bind(sessionId, b.id, meetingUrl, now),
+      .bind(sessionId, b.id, meeting.url, now, meeting.provider),
   ]);
   return update!.meta.changes === 1;
 }
@@ -153,7 +167,7 @@ export async function reschedule(
   old: BookingRow,
   b: BookingRow,
   slotVersion: number,
-  session: { id: string; meetingUrl: string } | null,
+  session: { id: string; meeting: Meeting } | null,
 ) {
   const now = b.created_at;
   const slotStatus = old.status === "CONFIRMED" ? "BOOKED" : "HELD";
@@ -196,9 +210,9 @@ export async function reschedule(
       db
         .prepare(
           `INSERT INTO mentoring_sessions (id, booking_id, meeting_url, meeting_provider, status, created_at, updated_at)
-           SELECT ?1, ?2, ?3, 'JITSI', 'SCHEDULED', ?4, ?4 WHERE EXISTS (SELECT 1 FROM bookings WHERE id = ?2)`,
+           SELECT ?1, ?2, ?3, ?5, 'SCHEDULED', ?4, ?4 WHERE EXISTS (SELECT 1 FROM bookings WHERE id = ?2)`,
         )
-        .bind(session.id, b.id, session.meetingUrl, now),
+        .bind(session.id, b.id, session.meeting.url, now, session.meeting.provider),
     );
   }
   const results = await db.batch(stmts);
