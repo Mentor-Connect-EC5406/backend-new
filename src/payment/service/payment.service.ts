@@ -3,6 +3,7 @@ import { confirmBooking, createBooking } from "../../booking/service/booking.ser
 import * as bookingRepo from "../../booking/repository/booking.repository";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
+import { bookingEmail } from "../../notification/service/booking-email.service";
 import { paymentEmail } from "../../notification/service/payment-email.service";
 import { md5 } from "../../util/md5";
 import { nowIso } from "../../util/time";
