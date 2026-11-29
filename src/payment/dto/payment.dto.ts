@@ -43,14 +43,15 @@ export type PayhereCheckoutResponse = {
 
 export type PaymentResponse = {
   id: string;
-  bookingId: string | null;
-  mentorId: string;
+  bookingId: string;
   studentId: string;
-  orderId: string;
+  orderId: string | null;
   amountCents: number;
   currency: string;
+  provider: string;
   status: string;
-  payherePaymentId: string | null;
+  transactionId: string | null;
+  paidAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -58,13 +59,14 @@ export type PaymentResponse = {
 export const toPaymentResponse = (row: PaymentRow): PaymentResponse => ({
   id: row.id,
   bookingId: row.booking_id,
-  mentorId: row.mentor_id,
   studentId: row.student_id,
-  orderId: row.order_id,
+  orderId: row.provider_checkout_id,
   amountCents: row.amount_cents,
   currency: row.currency,
+  provider: row.provider,
   status: row.status,
-  payherePaymentId: row.payhere_payment_id,
+  transactionId: row.transaction_id,
+  paidAt: row.paid_at,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });

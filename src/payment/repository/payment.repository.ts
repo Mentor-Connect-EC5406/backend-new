@@ -4,20 +4,20 @@ export async function insertPayment(db: D1Database, row: PaymentRow): Promise<vo
   await db
     .prepare(
       `INSERT INTO payments
-       (id, booking_id, mentor_id, student_id, order_id, amount_cents, currency, status, payhere_payment_id, status_code, created_at, updated_at)
+       (id, booking_id, student_id, amount_cents, currency, provider, provider_checkout_id, transaction_id, status, paid_at, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       row.id,
       row.booking_id,
-      row.mentor_id,
       row.student_id,
-      row.order_id,
       row.amount_cents,
       row.currency,
+      row.provider,
+      row.provider_checkout_id,
+      row.transaction_id,
       row.status,
-      row.payhere_payment_id,
-      row.status_code,
+      row.paid_at,
       row.created_at,
       row.updated_at,
     )
@@ -29,24 +29,24 @@ export async function findById(db: D1Database, id: string): Promise<PaymentRow |
 }
 
 export async function findByOrderId(db: D1Database, orderId: string): Promise<PaymentRow | null> {
-  return db.prepare("SELECT * FROM payments WHERE order_id = ?").bind(orderId).first<PaymentRow>();
+  return db.prepare("SELECT * FROM payments WHERE provider_checkout_id = ?").bind(orderId).first<PaymentRow>();
 }
 
 export async function updateStatusByOrderId(
   db: D1Database,
   orderId: string,
   status: PaymentStatus,
-  payherePaymentId: string | null,
-  statusCode: string,
+  transactionId: string | null,
+  paidAt: string | null,
   updatedAt: string,
 ): Promise<void> {
   await db
     .prepare(
       `UPDATE payments
-       SET status = ?, payhere_payment_id = ?, status_code = ?, updated_at = ?
-       WHERE order_id = ?`,
+       SET status = ?, transaction_id = COALESCE(?, transaction_id), paid_at = COALESCE(?, paid_at), updated_at = ?
+       WHERE provider_checkout_id = ?`,
     )
-    .bind(status, payherePaymentId, statusCode, updatedAt, orderId)
+    .bind(status, transactionId, paidAt, updatedAt, orderId)
     .run();
 }
 

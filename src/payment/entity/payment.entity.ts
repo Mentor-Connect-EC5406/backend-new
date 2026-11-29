@@ -1,16 +1,16 @@
-export type PaymentStatus = "PENDING" | "PAID" | "FAILED" | "CANCELLED";
+export type PaymentStatus = "PENDING" | "PAID" | "FAILED" | "REFUNDED";
 
 export type PaymentRow = {
   id: string;
-  booking_id: string | null;
-  mentor_id: string;
+  booking_id: string;
   student_id: string;
-  order_id: string;
   amount_cents: number;
   currency: string;
+  provider: string;
+  provider_checkout_id: string | null;
+  transaction_id: string | null;
   status: PaymentStatus;
-  payhere_payment_id: string | null;
-  status_code: string | null;
+  paid_at: string | null;
   created_at: string;
   updated_at: string;
 };

@@ -101,15 +101,15 @@ export async function createPayhereCheckout(
 
   const row: PaymentRow = {
     id: paymentId,
-    booking_id: bookingId,
-    mentor_id: mentorId,
+    booking_id: bookingId ?? mentorId,
     student_id: user.id,
-    order_id: orderId,
     amount_cents: amountCents,
     currency,
+    provider: "PAYHERE",
+    provider_checkout_id: orderId,
+    transaction_id: null,
     status: "PENDING",
-    payhere_payment_id: null,
-    status_code: null,
+    paid_at: null,
     created_at: now,
     updated_at: now,
   };
@@ -177,12 +177,17 @@ export async function handlePayhereNotify(env: Env, form: Record<string, string>
   const existing = await repo.findByOrderId(env.DB, orderId);
   if (!existing) throw notFound("Payment order not found");
 
+  const now = nowIso();
   let status: PaymentStatus = "FAILED";
-  if (statusCode === "2") status = "PAID";
-  else if (statusCode === "-1") status = "CANCELLED";
-  else if (statusCode === "0") status = "PENDING";
+  let paidAt: string | null = null;
+  if (statusCode === "2") {
+    status = "PAID";
+    paidAt = now;
+  } else if (statusCode === "0") {
+    status = "PENDING";
+  }
 
-  await repo.updateStatusByOrderId(env.DB, orderId, status, payherePaymentId, statusCode, nowIso());
+  await repo.updateStatusByOrderId(env.DB, orderId, status, payherePaymentId, paidAt, now);
 }
 
 export async function getPayment(env: Env, user: CurrentUser, id: string): Promise<PaymentResponse> {
