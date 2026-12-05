@@ -11,8 +11,8 @@ export type BookingEmailEvent =
   | "REMINDER_24H"
   | "REMINDER_1H";
 
-// RESCHEDULED needs the old start time, CANCELLED who cancelled
-export type BookingEmailExtra = { previousStart?: string; cancelledBy?: "STUDENT" | "MENTOR" };
+// RESCHEDULED needs the old start time, CANCELLED who cancelled, CONFIRMED whether a payment confirmed it
+export type BookingEmailExtra = { previousStart?: string; cancelledBy?: "STUDENT" | "MENTOR"; confirmedBy?: "MENTOR" | "PAYMENT" };
 
 // frontend session pages use the booking id, as in web-UI src/app/paths.ts
 const studentSession = (id: string) => `/student/sessions/${id}`;
@@ -58,11 +58,13 @@ function emailsFor(event: BookingEmailEvent, b: repo.BookingEmailRow, extra: Boo
         toStudent("BOOKING_REQUESTED", "Your booking request was sent", `Your request for a session with ${b.mentor_name} was sent.\n\nDate: ${when}${topic}\n\nThe mentor has up to 24 hours to accept it. We will email you when they respond.`),
         toMentor("BOOKING_REQUESTED", "New booking request", `${b.student_name} asked for a session with you.\n\nDate: ${when}${topic}\n\nPlease accept or decline it within 24 hours, or it is cancelled automatically.`),
       ];
-    case "CONFIRMED":
+    case "CONFIRMED": {
+      const paid = extra.confirmedBy === "PAYMENT";
       return [
-        toStudent("BOOKING_CONFIRMED", "Your session is confirmed", `${b.mentor_name} accepted your booking.\n\nDate: ${when}${topic}${link}\n\nJoin the meeting at the session time.`),
-        toMentor("BOOKING_CONFIRMED", "Session confirmed", `You confirmed a session with ${b.student_name}.\n\nDate: ${when}${topic}${link}`),
+        toStudent("BOOKING_CONFIRMED", "Your session is confirmed", `${paid ? `Your payment was received and your session with ${b.mentor_name} is confirmed.` : `${b.mentor_name} accepted your booking.`}\n\nDate: ${when}${topic}${link}\n\nJoin the meeting at the session time.`),
+        toMentor("BOOKING_CONFIRMED", "Session confirmed", `${paid ? `${b.student_name} paid for a session with you, so it is confirmed. No action is needed.` : `You confirmed a session with ${b.student_name}.`}\n\nDate: ${when}${topic}${link}`),
       ];
+    }
     case "DECLINED": {
       const reason = b.cancellation_reason ? `\nReason: ${b.cancellation_reason}` : "";
       return [toStudent("BOOKING_DECLINED", "Your booking request was declined", `${b.mentor_name} declined your session request.\n\nDate: ${when}${reason}\n\nYou can book another time slot with this mentor or find another mentor.`)];

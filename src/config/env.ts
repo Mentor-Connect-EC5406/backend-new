@@ -13,6 +13,11 @@ export type Env = {
   PAYHERE_MERCHANT_ID?: string;
   PAYHERE_MERCHANT_SECRET?: string;
   PAYHERE_SANDBOX?: string;
+  // meeting links: Google Meet when the three secrets are set, Jitsi otherwise
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REFRESH_TOKEN?: string;
+  GOOGLE_CALENDAR_ID?: string;
   // email: emails stay PENDING until SES is configured
   SES_REGION?: string;
   SES_ACCESS_KEY_ID?: string;
