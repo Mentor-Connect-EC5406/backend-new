@@ -11,7 +11,7 @@ R2_ACCOUNT_ID = "2c97727756cee0364a289ef16242b565"
 R2_BUCKET = "mentorconnect-files"
 PAYHERE_SANDBOX = "true"
 SES_REGION = "ap-southeast-2"
-EMAIL_FROM = "MentorConnect <teamcylix25@gmail.com>"
+EMAIL_FROM = "MentorConnect <info@mentorconnect.lk>"
 APP_URL = "https://mentorconnect.mentorconnect.workers.dev"
 
 [triggers]
