@@ -27,7 +27,8 @@ async function active() {
 
 describe("program request", () => {
   it("is created PENDING by a student and notifies the mentor", async () => {
-    const { mentor, mentorId, student, res } = await requested("2026-12-01");
+    const start = day(30);
+    const { mentor, mentorId, student, res } = await requested(start);
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
       studentId: student.id,
@@ -35,8 +36,8 @@ describe("program request", () => {
       mentorId,
       mentorName: "Mentor User",
       durationMonths: 12,
-      startDate: "2026-12-01",
-      endDate: "2027-12-01",
+      startDate: start,
+      endDate: addMonths(start, 12),
       status: "PENDING",
     });
     expect(await titles(mentor)).toContain("New mentorship request");
