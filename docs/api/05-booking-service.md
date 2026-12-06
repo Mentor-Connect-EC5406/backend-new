@@ -234,3 +234,15 @@ Response `200`:
 ```
 
 Responses: `200`, `404`.
+## Slot change requests
+
+A student cannot move a booked session. `POST /api/bookings/{id}/reschedule` is for the **mentor** of the booking only; a student gets `403` ("A booked session can only be moved by the mentor. Send a slot change request instead"). The student asks, the mentor picks the time.
+
+| Endpoint | Who | Result |
+|---|---|---|
+| `POST /api/bookings/{id}/reschedule-requests` `{ note?, preferredSlotIds? }` | the student of a `CONFIRMED` booking | `201` request `PENDING`; the booking keeps its time. `409` when one is already open, the booking is not confirmed or a preferred slot belongs to another mentor |
+| `GET /api/reschedule-requests?status=&bookingId=` | student or mentor | their own requests, paged |
+| `POST /api/reschedule-requests/{id}/approve` `{ slotId }` | the mentor | `201` the new booking (old one `RESCHEDULED`, request `APPROVED`). Same checks and atomic hold as booking: `409` when the slot is taken, not the mentor's, a different length or inside the 12 hour window |
+| `POST /api/reschedule-requests/{id}/reject` `{ reason? }` | the mentor | `200` request `REJECTED`, the booking is unchanged |
+
+Request status is `PENDING`, `APPROVED`, `REJECTED` or `CANCELLED` (the booking was cancelled). Notifications: `RESCHEDULE_REQUESTED` to the mentor, `BOOKING_RESCHEDULED` to both on approval, `RESCHEDULE_REJECTED` to the student.

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { authenticate, requireRole } from "../../config/auth.middleware";
 import type { AppEnv } from "../../config/env";
 import { pageQuerySchema } from "../../util/pagination";
@@ -11,7 +12,14 @@ import {
   listReviewsQuerySchema,
   rescheduleBookingSchema,
 } from "../dto/booking.dto";
+import {
+  approveRescheduleRequestSchema,
+  createRescheduleRequestSchema,
+  listRescheduleRequestsQuerySchema,
+  rejectRescheduleRequestSchema,
+} from "../dto/reschedule-request.dto";
 import * as bookings from "../service/booking.service";
+import * as rescheduleRequests from "../service/reschedule-request.service";
 import * as reviews from "../service/review.service";
 import * as sessions from "../service/session.service";
 
@@ -45,6 +53,29 @@ bookingController.post("/api/bookings/:id/decline", authenticate, async (c) => {
 bookingController.post("/api/bookings/:id/reschedule", authenticate, async (c) => {
   const body = await parseBody(c.req.raw, rescheduleBookingSchema);
   return c.json(await bookings.rescheduleBooking(c.env, c.get("user"), c.req.param("id"), body), 201);
+});
+
+// a student asks for another time, the mentor picks one or declines
+bookingController.post("/api/bookings/:id/reschedule-requests", authenticate, requireRole("STUDENT"), async (c) => {
+  const hasBody = (await c.req.raw.clone().text()).trim() !== "";
+  const body = hasBody ? await parseBody(c.req.raw, createRescheduleRequestSchema) : {};
+  return c.json(await rescheduleRequests.createRequest(c.env, c.get("user"), c.req.param("id"), body), 201);
+});
+
+bookingController.get("/api/reschedule-requests", authenticate, requireRole("STUDENT", "MENTOR"), async (c) => {
+  const q = parse(listRescheduleRequestsQuerySchema.extend({ bookingId: z.string().uuid().optional() }), c.req.query());
+  return c.json(await rescheduleRequests.listRequests(c.env, c.get("user"), q), 200);
+});
+
+bookingController.post("/api/reschedule-requests/:id/approve", authenticate, requireRole("MENTOR"), async (c) => {
+  const body = await parseBody(c.req.raw, approveRescheduleRequestSchema);
+  return c.json(await rescheduleRequests.approveRequest(c.env, c.get("user"), c.req.param("id"), body), 201);
+});
+
+bookingController.post("/api/reschedule-requests/:id/reject", authenticate, requireRole("MENTOR"), async (c) => {
+  const hasBody = (await c.req.raw.clone().text()).trim() !== "";
+  const body = hasBody ? await parseBody(c.req.raw, rejectRescheduleRequestSchema) : {};
+  return c.json(await rescheduleRequests.rejectRequest(c.env, c.get("user"), c.req.param("id"), body), 200);
 });
 
 bookingController.post("/api/bookings/:id/cancel", authenticate, async (c) => {

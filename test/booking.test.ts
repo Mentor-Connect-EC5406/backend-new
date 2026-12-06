@@ -170,7 +170,7 @@ describe("12 hour change window", () => {
 
     expect((await api("POST", `/api/bookings/${booking.id}/cancel`, { token: student.token })).status).toBe(409);
     expect((await api("POST", `/api/bookings/${booking.id}/cancel`, { token: mentor.token })).status).toBe(409);
-    const moved = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: student.token, body: { slotId: other } });
+    const moved = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: mentor.token, body: { slotId: other } });
     expect(moved.status).toBe(409);
     expect(moved.body.message).toContain("12 hours");
     expect(await slotStatus(soon)).toBe("HELD");
@@ -185,13 +185,13 @@ describe("12 hour change window", () => {
   });
 });
 
-describe("reschedule", () => {
+describe("reschedule by the mentor", () => {
   it("moves a confirmed booking to a new slot with a new session", async () => {
     const { booking, student, mentor, slotId } = await book();
     await api("POST", `/api/bookings/${booking.id}/accept`, { token: mentor.token });
     const target = await slot(mentor, 72 * HOUR);
 
-    const res = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: student.token, body: { slotId: target } });
+    const res = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: mentor.token, body: { slotId: target } });
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ status: "CONFIRMED", slotId: target, rescheduledFromId: booking.id, expiresAt: null, priceCents: booking.priceCents });
     expect(res.body.id).not.toBe(booking.id);
@@ -206,13 +206,13 @@ describe("reschedule", () => {
 
     const notes = await api("GET", "/api/notifications", { token: mentor.token });
     expect(notes.body.content.some((n: { type: string }) => n.type === "BOOKING_RESCHEDULED")).toBe(true);
-    expect((await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: student.token, body: { slotId } })).status).toBe(409);
+    expect((await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: mentor.token, body: { slotId } })).status).toBe(409);
   });
 
   it("keeps a pending booking pending, and the mentor can accept the new one", async () => {
     const { booking, student, mentor, slotId } = await book();
     const target = await slot(mentor, 72 * HOUR);
-    const res = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: student.token, body: { slotId: target } });
+    const res = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: mentor.token, body: { slotId: target } });
     expect(res.status).toBe(201);
     expect(res.body.status).toBe("PENDING");
     expect(res.body.expiresAt).not.toBeNull();
@@ -229,23 +229,132 @@ describe("reschedule", () => {
     const target = await slot(mentor, 72 * HOUR);
     const path = `/api/bookings/${booking.id}/reschedule`;
     expect((await api("POST", path, { body: { slotId: target } })).status).toBe(401);
-    expect((await api("POST", path, { token: mentor.token, body: { slotId: target } })).status).toBe(403);
+    const direct = await api("POST", path, { token: student.token, body: { slotId: target } });
+    expect(direct.status).toBe(403);
+    expect(direct.body.message).toContain("slot change request");
     const stranger = await registered("STUDENT");
     expect((await api("POST", path, { token: stranger.token, body: { slotId: target } })).status).toBe(403);
-    expect((await api("POST", path, { token: student.token, body: { slotId: "x" } })).status).toBe(400);
-    expect((await api("POST", path, { token: student.token, body: { slotId: crypto.randomUUID() } })).status).toBe(404);
-    expect((await api("POST", `/api/bookings/${crypto.randomUUID()}/reschedule`, { token: student.token, body: { slotId: target } })).status).toBe(404);
+    const otherMentorUser = await approvedMentor();
+    expect((await api("POST", path, { token: otherMentorUser.mentor.token, body: { slotId: target } })).status).toBe(403);
+    expect((await api("POST", path, { token: mentor.token, body: { slotId: "x" } })).status).toBe(400);
+    expect((await api("POST", path, { token: mentor.token, body: { slotId: crypto.randomUUID() } })).status).toBe(404);
+    expect((await api("POST", `/api/bookings/${crypto.randomUUID()}/reschedule`, { token: mentor.token, body: { slotId: target } })).status).toBe(404);
 
     const otherMentor = await approvedMentor();
-    expect((await api("POST", path, { token: student.token, body: { slotId: otherMentor.slotId } })).status).toBe(409);
+    expect((await api("POST", path, { token: mentor.token, body: { slotId: otherMentor.slotId } })).status).toBe(409);
     const shorter = await slot(mentor, 96 * HOUR);
     await shorten(shorter);
-    expect((await api("POST", path, { token: student.token, body: { slotId: shorter } })).status).toBe(409);
-    expect((await api("POST", path, { token: student.token, body: { slotId } })).status).toBe(409);
+    expect((await api("POST", path, { token: mentor.token, body: { slotId: shorter } })).status).toBe(409);
+    expect((await api("POST", path, { token: mentor.token, body: { slotId } })).status).toBe(409);
     const taken = await slot(mentor, 120 * HOUR);
     await api("POST", "/api/bookings", { token: stranger.token, body: { slotId: taken } });
-    expect((await api("POST", path, { token: student.token, body: { slotId: taken } })).status).toBe(409);
+    expect((await api("POST", path, { token: mentor.token, body: { slotId: taken } })).status).toBe(409);
     expect((await api("GET", `/api/bookings/${booking.id}`, { token: student.token })).body.status).toBe("PENDING");
+  });
+});
+
+
+describe("slot change requests", () => {
+  const confirmed = async () => {
+    const setup = await book();
+    await api("POST", `/api/bookings/${setup.booking.id}/accept`, { token: setup.mentor.token });
+    return setup;
+  };
+  const ask = (setup: Awaited<ReturnType<typeof confirmed>>, body: unknown = { note: "Exam clash" }) =>
+    api("POST", `/api/bookings/${setup.booking.id}/reschedule-requests`, { token: setup.student.token, body });
+
+  it("does not let a student move a booked session directly", async () => {
+    const setup = await confirmed();
+    const target = await slot(setup.mentor, 72 * HOUR);
+    const res = await api("POST", `/api/bookings/${setup.booking.id}/reschedule`, { token: setup.student.token, body: { slotId: target } });
+    expect(res.status).toBe(403);
+    expect(await slotStatus(target)).toBe("AVAILABLE");
+    expect((await api("GET", `/api/bookings/${setup.booking.id}`, { token: setup.student.token })).body.status).toBe("CONFIRMED");
+  });
+
+  it("lets the student ask once, keeps the booking as it is and tells the mentor", async () => {
+    const setup = await confirmed();
+    const preferred = await slot(setup.mentor, 72 * HOUR);
+    const res = await ask(setup, { note: "Exam clash", preferredSlotIds: [preferred] });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ status: "PENDING", bookingId: setup.booking.id, note: "Exam clash", preferredSlotIds: [preferred] });
+    expect(await slotStatus(setup.slotId)).toBe("BOOKED");
+    expect(await slotStatus(preferred)).toBe("AVAILABLE");
+    expect((await ask(setup)).status).toBe(409);
+
+    const notes = await api("GET", "/api/notifications", { token: setup.mentor.token });
+    expect(notes.body.content.some((n: { type: string }) => n.type === "RESCHEDULE_REQUESTED")).toBe(true);
+    const mine = await api("GET", `/api/reschedule-requests?status=PENDING&bookingId=${setup.booking.id}`, { token: setup.mentor.token });
+    expect(mine.body.content).toHaveLength(1);
+  });
+
+  it("only accepts a request from the student of a confirmed booking", async () => {
+    const cancelled = await book();
+    await api("POST", `/api/bookings/${cancelled.booking.id}/cancel`, { token: cancelled.student.token });
+    expect((await ask(cancelled)).status).toBe(409);
+    const setup = await confirmed();
+    expect((await ask({ ...setup, student: await registered("STUDENT") })).status).toBe(403);
+    expect((await api("POST", `/api/bookings/${setup.booking.id}/reschedule-requests`, { token: setup.mentor.token, body: {} })).status).toBe(403);
+    const foreign = await approvedMentor();
+    expect((await ask(setup, { preferredSlotIds: [foreign.slotId] })).status).toBe(409);
+  });
+
+  it("also works while the mentor has not accepted yet, and the booking stays pending", async () => {
+    const setup = await book();
+    const request = (await ask(setup)).body;
+    const target = await slot(setup.mentor, 72 * HOUR);
+    const res = await api("POST", `/api/reschedule-requests/${request.id}/approve`, { token: setup.mentor.token, body: { slotId: target } });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ status: "PENDING", slotId: target });
+    expect(await slotStatus(setup.slotId)).toBe("AVAILABLE");
+  });
+
+  it("moves the session when the mentor picks a free slot", async () => {
+    const setup = await confirmed();
+    const request = (await ask(setup)).body;
+    const target = await slot(setup.mentor, 72 * HOUR);
+    expect((await api("POST", `/api/reschedule-requests/${request.id}/approve`, { token: setup.student.token, body: { slotId: target } })).status).toBe(403);
+
+    const res = await api("POST", `/api/reschedule-requests/${request.id}/approve`, { token: setup.mentor.token, body: { slotId: target } });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ status: "CONFIRMED", slotId: target, rescheduledFromId: setup.booking.id });
+    expect(await slotStatus(setup.slotId)).toBe("AVAILABLE");
+    expect(await slotStatus(target)).toBe("BOOKED");
+    const after = await api("GET", `/api/reschedule-requests?bookingId=${setup.booking.id}`, { token: setup.student.token });
+    expect(after.body.content[0]).toMatchObject({ status: "APPROVED", newBookingId: res.body.id });
+    expect((await api("POST", `/api/reschedule-requests/${request.id}/approve`, { token: setup.mentor.token, body: { slotId: target } })).status).toBe(409);
+  });
+
+  it("refuses a slot another student already holds and keeps the request open", async () => {
+    const setup = await confirmed();
+    const request = (await ask(setup)).body;
+    const taken = await slot(setup.mentor, 72 * HOUR);
+    await api("POST", "/api/bookings", { token: (await registered("STUDENT")).token, body: { slotId: taken } });
+    const res = await api("POST", `/api/reschedule-requests/${request.id}/approve`, { token: setup.mentor.token, body: { slotId: taken } });
+    expect(res.status).toBe(409);
+    expect(await slotStatus(setup.slotId)).toBe("BOOKED");
+    expect((await api("GET", `/api/reschedule-requests?status=PENDING`, { token: setup.mentor.token })).body.content).toHaveLength(1);
+  });
+
+  it("lets the mentor decline and tells the student", async () => {
+    const setup = await confirmed();
+    const request = (await ask(setup)).body;
+    const res = await api("POST", `/api/reschedule-requests/${request.id}/reject`, { token: setup.mentor.token, body: { reason: "Not free that week" } });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: "REJECTED", responseNote: "Not free that week" });
+    expect((await api("GET", `/api/bookings/${setup.booking.id}`, { token: setup.student.token })).body.status).toBe("CONFIRMED");
+    const notes = await api("GET", "/api/notifications", { token: setup.student.token });
+    expect(notes.body.content.some((n: { type: string }) => n.type === "RESCHEDULE_REJECTED")).toBe(true);
+    expect((await api("POST", `/api/reschedule-requests/${request.id}/reject`, { token: setup.mentor.token })).status).toBe(409);
+    expect((await ask(setup)).status).toBe(201);
+  });
+
+  it("closes the open request when the booking is cancelled", async () => {
+    const setup = await confirmed();
+    await ask(setup);
+    await api("POST", `/api/bookings/${setup.booking.id}/cancel`, { token: setup.student.token });
+    const list = await api("GET", `/api/reschedule-requests?bookingId=${setup.booking.id}`, { token: setup.student.token });
+    expect(list.body.content[0].status).toBe("CANCELLED");
   });
 });
 

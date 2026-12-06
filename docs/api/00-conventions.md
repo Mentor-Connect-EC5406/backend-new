@@ -36,7 +36,7 @@ Same shape from every service.
   "timestamp": "2026-11-01T10:00:00.000Z",
   "status": 409,
   "error": "CONFLICT",
-  "message": "Slot is already booked",
+  "message": "This time slot has already been booked.",
   "path": "/api/bookings"
 }
 ```
