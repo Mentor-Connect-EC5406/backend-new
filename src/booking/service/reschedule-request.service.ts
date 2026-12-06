@@ -87,7 +87,7 @@ async function openRequestOfMentor(env: Env, user: CurrentUser, id: string): Pro
 export async function approveRequest(env: Env, user: CurrentUser, id: string, req: ApproveRescheduleRequest): Promise<BookingResponse> {
   const request = await openRequestOfMentor(env, user, id);
   const booking = (await bookingRepo.findById(env.DB, request.booking_id))!;
-  return await moveBooking(env, booking, req.slotId);
+  return await moveBooking(env, booking, req.slotId, user.id);
 }
 
 export async function rejectRequest(env: Env, user: CurrentUser, id: string, req: RejectRescheduleRequest): Promise<RescheduleRequestResponse> {

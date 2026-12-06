@@ -25,6 +25,19 @@ export type BookingDetailRow = BookingRow & {
   reviewed: number;
 };
 
+// a booking for the admin console: both people, the session times and the latest payment, never the meeting link
+export type AdminBookingRow = BookingRow & {
+  student_name: string | null;
+  student_email: string | null;
+  mentor_user_id: string | null;
+  mentor_name: string | null;
+  mentor_email: string | null;
+  meeting_provider: string | null;
+  actual_start: string | null;
+  actual_end: string | null;
+  payment_status: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | null;
+};
+
 export type SessionRow = {
   id: string;
   booking_id: string;

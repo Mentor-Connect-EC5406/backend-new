@@ -1,4 +1,5 @@
 import { createMiddleware } from "hono/factory";
+import { loginKey, recordLogin } from "../analytic/service/audit.service";
 import { type ApiError, forbidden, notFound, unauthorized } from "../exception/api-error";
 import { verifyAsgardeoToken } from "./asgardeo";
 import type { Identity, Role } from "./current-user";
@@ -8,7 +9,7 @@ import type { AppEnv, Env } from "./env";
 async function identify(env: Env, header: string | undefined): Promise<Identity> {
   if (!header?.startsWith("Bearer ")) throw unauthorized("Missing bearer token");
   const claims = await verifyAsgardeoToken(env, header.slice(7));
-  return { sub: claims.sub, email: claims.email ?? null };
+  return { sub: claims.sub, email: claims.email ?? null, loginKey: loginKey(claims) };
 }
 
 // valid token, users row not needed (POST /api/users/register)
@@ -21,11 +22,18 @@ export const authenticateIdentity = createMiddleware<AppEnv>(async (c, next) => 
 const authenticateUser = (unregistered: () => ApiError) =>
   createMiddleware<AppEnv>(async (c, next) => {
     const identity = await identify(c.env, c.req.header("Authorization"));
-    const row = await c.env.DB.prepare("SELECT id, email, role, account_status FROM users WHERE external_auth_id = ?")
+    const row = await c.env.DB.prepare("SELECT id, email, role, account_status, last_login_key FROM users WHERE external_auth_id = ?")
       .bind(identity.sub)
-      .first<{ id: string; email: string; role: Role; account_status: string }>();
+      .first<{ id: string; email: string; role: Role; account_status: string; last_login_key: string | null }>();
     if (!row) throw unregistered();
     if (row.account_status !== "ACTIVE") throw forbidden("Account is not active");
+    // the first request of a new token session counts as a sign-in
+    if (row.last_login_key !== identity.loginKey) {
+      await recordLogin(c.env.DB, row.id, identity.loginKey, {
+        ip: c.req.header("CF-Connecting-IP") ?? null,
+        userAgent: c.req.header("User-Agent") ?? null,
+      });
+    }
     c.set("identity", identity);
     c.set("user", { id: row.id, email: row.email, role: row.role });
     await next();

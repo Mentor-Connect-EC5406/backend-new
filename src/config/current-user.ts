@@ -10,4 +10,6 @@ export type CurrentUser = {
 export type Identity = {
   sub: string;
   email: string | null;
+  // one value per sign-in session of the token
+  loginKey: string;
 };

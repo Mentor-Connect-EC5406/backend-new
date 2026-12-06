@@ -1,3 +1,4 @@
+import { recordAudit } from "../../analytic/service/audit.service";
 import { ApiError, badRequest, conflict, forbidden, notFound } from "../../exception/api-error";
 import { confirmBooking, createBooking } from "../../booking/service/booking.service";
 import * as bookingRepo from "../../booking/repository/booking.repository";
@@ -5,11 +6,16 @@ import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
 import { bookingEmail } from "../../notification/service/booking-email.service";
 import { paymentEmail } from "../../notification/service/payment-email.service";
+import { toUtcBounds } from "../../util/date-range";
 import { md5 } from "../../util/md5";
+import { offsetOf, toPage, type Page } from "../../util/pagination";
 import { nowIso } from "../../util/time";
 import { newId } from "../../util/uuid";
 import {
+  toAdminPaymentResponse,
   toPaymentResponse,
+  type AdminListPaymentsQuery,
+  type AdminPaymentResponse,
   type CreatePayhereCheckoutRequest,
   type PayhereCheckoutResponse,
   type PaymentResponse,
@@ -192,7 +198,15 @@ export async function handlePayhereNotify(env: Env, form: Record<string, string>
   const paidAt = status === "PAID" ? now : null;
   const changed = await repo.updateStatusFromPendingByOrderId(env.DB, orderId, status, payherePaymentId, paidAt, now);
 
-  if (changed && (status === "PAID" || status === "FAILED")) {
+  if (changed) {
+    await recordAudit(env.DB, {
+      userId: existing.student_id,
+      service: "payment",
+      action: status === "PAID" ? "PAYMENT_PAID" : "PAYMENT_FAILED",
+      entityType: "PAYMENT",
+      entityId: existing.id,
+      metadata: { bookingId: existing.booking_id, amountCents: existing.amount_cents, statusCode },
+    });
     await paymentEmail(env.DB, status, existing.id);
   }
 
@@ -218,4 +232,16 @@ export async function getPaymentByBooking(env: Env, user: CurrentUser, bookingId
   if (user.role === "STUDENT" && booking.student_id !== user.id) throw forbidden("Not allowed for this booking");
   const row = await repo.findLatestByBookingId(env.DB, bookingId);
   return row ? toPaymentResponse(row) : null;
+}
+
+// every payment for the admin console, filtered on created_at
+export async function listAdminPayments(env: Env, q: AdminListPaymentsQuery): Promise<Page<AdminPaymentResponse>> {
+  const { fromIso, toIso } = toUtcBounds(q.from, q.to);
+  const { rows, total } = await repo.listForAdmin(
+    env.DB,
+    { fromIso, toIso, status: q.status ?? null, userId: q.userId ?? null },
+    q.size,
+    offsetOf(q),
+  );
+  return toPage(rows.map(toAdminPaymentResponse), q, total);
 }

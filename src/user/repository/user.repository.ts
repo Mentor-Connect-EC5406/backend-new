@@ -1,8 +1,8 @@
 import type { ListUsersQuery, UpdateMeRequest } from "../dto/user.dto";
-import type { UserRow } from "../entity/user.entity";
+import type { AdminMentorProfileRow, AdminStudentProfileRow, AdminUserStatsRow, UserRow } from "../entity/user.entity";
 
 const COLUMNS =
-  "id, external_auth_id, email, first_name, last_name, phone, profile_image_key, role, account_status, created_at, updated_at";
+  "id, external_auth_id, email, first_name, last_name, phone, profile_image_key, role, account_status, created_at, updated_at, last_login_at, login_count";
 
 export const findById = (db: D1Database, id: string) =>
   db.prepare(`SELECT ${COLUMNS} FROM users WHERE id = ?`).bind(id).first<UserRow>();
@@ -80,4 +80,40 @@ export async function list(db: D1Database, f: ListUsersQuery) {
     .bind(...params, f.size, f.page * f.size)
     .all<UserRow>();
   return { rows: rows.results, total: total?.n ?? 0 };
+}
+
+export const findStudentProfile = (db: D1Database, userId: string) =>
+  db
+    .prepare("SELECT university, faculty, degree, academic_year, bio, interests FROM student_profiles WHERE user_id = ?")
+    .bind(userId)
+    .first<AdminStudentProfileRow>();
+
+export const findMentorProfile = (db: D1Database, userId: string) =>
+  db
+    .prepare(
+      `SELECT id, title, organization, industry, bio, experience_years, hourly_rate_cents, rating_avg, rating_count, verification_status
+       FROM mentors WHERE user_id = ?`,
+    )
+    .bind(userId)
+    .first<AdminMentorProfileRow>();
+
+// a student's amount is what they paid, a mentor's what their sessions earned; RESCHEDULED rows continue as new bookings
+export async function adminUserStats(db: D1Database, userId: string, role: UserRow["role"]): Promise<AdminUserStatsRow> {
+  const empty = { bookings: 0, completed_sessions: 0, cancelled_bookings: 0, no_shows: 0, amount_cents: 0 };
+  if (role === "ADMIN") return empty;
+  const ofUser = role === "STUDENT" ? "student_id = ?1" : "mentor_id = (SELECT id FROM mentors WHERE user_id = ?1)";
+  const row = await db
+    .prepare(
+      `SELECT
+         COUNT(*) FILTER (WHERE status <> 'RESCHEDULED') AS bookings,
+         COUNT(*) FILTER (WHERE status = 'COMPLETED') AS completed_sessions,
+         COUNT(*) FILTER (WHERE status = 'CANCELLED') AS cancelled_bookings,
+         COUNT(*) FILTER (WHERE status = 'NO_SHOW') AS no_shows,
+         (SELECT COALESCE(SUM(p.amount_cents), 0) FROM payments p
+          WHERE p.status = 'PAID' AND p.booking_id IN (SELECT id FROM bookings WHERE ${ofUser})) AS amount_cents
+       FROM bookings WHERE ${ofUser}`,
+    )
+    .bind(userId)
+    .first<AdminUserStatsRow>();
+  return row ?? empty;
 }

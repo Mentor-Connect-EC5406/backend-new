@@ -1,12 +1,15 @@
 import type { CurrentUser, Identity } from "../../config/current-user";
 import type { Env } from "../../config/env";
 import { badRequest, conflict, notFound } from "../../exception/api-error";
+import { recordAudit } from "../../analytic/service/audit.service";
 import { welcomeEmail } from "../../notification/service/account-email.service";
 import { type Page, toPage } from "../../util/pagination";
 import { MB, createUpload, requireUploaded, type UploadUrlResponse } from "../../util/r2";
 import { nowIso } from "../../util/time";
 import { newId } from "../../util/uuid";
 import type {
+  AdminUserDetailResponse,
+  AdminUserListResponse,
   AvatarUploadUrlRequest,
   ListUsersQuery,
   RegisterUserRequest,
@@ -65,6 +68,7 @@ export async function register(env: Env, identity: Identity, req: RegisterUserRe
     if (String(e).includes("UNIQUE")) throw conflict("User is already registered");
     throw e;
   }
+  await recordAudit(env.DB, { userId: id, service: "user", action: "REGISTER", entityType: "USER", entityId: id, metadata: { role: req.role } });
   await welcomeEmail(env.DB, { id, role: req.role });
   return toResponse(await getOrThrow(env.DB, id));
 }
@@ -89,9 +93,9 @@ export async function updateMe(env: Env, me: CurrentUser, req: UpdateMeRequest):
   return toResponse(await getOrThrow(env.DB, me.id));
 }
 
-export async function listUsers(db: D1Database, q: ListUsersQuery): Promise<Page<UserResponse>> {
+export async function listUsers(db: D1Database, q: ListUsersQuery): Promise<Page<AdminUserListResponse>> {
   const { rows, total } = await repo.list(db, q);
-  return toPage(rows.map(toResponse), q, total);
+  return toPage(rows.map((r) => ({ ...toResponse(r), lastLoginAt: r.last_login_at })), q, total);
 }
 
 export async function updateStatus(
@@ -100,11 +104,65 @@ export async function updateStatus(
   id: string,
   status: "ACTIVE" | "SUSPENDED",
 ): Promise<UserResponse> {
-  await getOrThrow(db, id);
+  const current = await getOrThrow(db, id);
   if (status === "SUSPENDED" && id === me.id) throw conflict("An admin cannot suspend their own account");
   await repo.updateStatus(db, id, status, nowIso());
+  if (current.account_status !== status) {
+    await recordAudit(db, {
+      userId: id,
+      service: "user",
+      action: status === "SUSPENDED" ? "ACCOUNT_SUSPENDED" : "ACCOUNT_REACTIVATED",
+      entityType: "USER",
+      entityId: id,
+      metadata: { by: me.id },
+    });
+  }
   return toResponse(await getOrThrow(db, id));
 }
 
 export const avatarUploadUrl = (env: Env, me: CurrentUser, req: AvatarUploadUrlRequest): Promise<UploadUrlResponse> =>
   createUpload(env, `avatars/${me.id}`, req.contentType);
+
+// interests are stored as a JSON array, the admin console reads them comma-separated
+const interestsText = (json: string | null) => (json ? (JSON.parse(json) as string[]).join(", ") : null);
+
+export async function getAdminUserDetail(db: D1Database, id: string): Promise<AdminUserDetailResponse> {
+  const user = await getOrThrow(db, id);
+  const [student, mentor, stats] = await Promise.all([
+    user.role === "STUDENT" ? repo.findStudentProfile(db, id) : null,
+    user.role === "MENTOR" ? repo.findMentorProfile(db, id) : null,
+    repo.adminUserStats(db, id, user.role),
+  ]);
+  return {
+    ...toResponse(user),
+    lastLoginAt: user.last_login_at,
+    loginCount: user.login_count,
+    student: student && {
+      university: student.university,
+      faculty: student.faculty,
+      degree: student.degree,
+      academicYear: student.academic_year,
+      bio: student.bio,
+      interests: interestsText(student.interests),
+    },
+    mentor: mentor && {
+      id: mentor.id,
+      title: mentor.title,
+      organization: mentor.organization,
+      industry: mentor.industry,
+      bio: mentor.bio,
+      experienceYears: mentor.experience_years,
+      hourlyRateCents: mentor.hourly_rate_cents,
+      ratingAvg: mentor.rating_avg,
+      ratingCount: mentor.rating_count,
+      verificationStatus: mentor.verification_status,
+    },
+    stats: {
+      bookings: stats.bookings,
+      completedSessions: stats.completed_sessions,
+      cancelledBookings: stats.cancelled_bookings,
+      noShows: stats.no_shows,
+      amountCents: stats.amount_cents,
+    },
+  };
+}

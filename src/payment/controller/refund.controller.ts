@@ -24,11 +24,11 @@ refundController.get("/api/bookings/:bookingId/refund", authenticate, async (c) 
 refundController.post("/api/refunds/:id/approve", authenticate, requireRole("ADMIN"), async (c) => {
   const hasBody = (await c.req.raw.clone().text()).trim() !== "";
   const body = hasBody ? await parseBody(c.req.raw, processRefundSchema) : {};
-  return c.json(await refunds.approveRefund(c.env, c.req.param("id"), body), 200);
+  return c.json(await refunds.approveRefund(c.env, c.get("user"), c.req.param("id"), body), 200);
 });
 
 refundController.post("/api/refunds/:id/reject", authenticate, requireRole("ADMIN"), async (c) => {
   const hasBody = (await c.req.raw.clone().text()).trim() !== "";
   const body = hasBody ? await parseBody(c.req.raw, processRefundSchema) : {};
-  return c.json(await refunds.rejectRefund(c.env, c.req.param("id"), body), 200);
+  return c.json(await refunds.rejectRefund(c.env, c.get("user"), c.req.param("id"), body), 200);
 });

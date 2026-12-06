@@ -1,3 +1,4 @@
+import { recordAudit } from "../../analytic/service/audit.service";
 import { conflict, forbidden, notFound } from "../../exception/api-error";
 import { createNotification } from "../../notification/service/notification.service";
 import { refundEmail } from "../../notification/service/refund-email.service";
@@ -40,6 +41,14 @@ export async function requestRefund(env: Env, user: CurrentUser, req: CreateRefu
     created_at: now,
     processed_at: null,
   });
+  await recordAudit(env.DB, {
+    userId: user.id,
+    service: "payment",
+    action: "REFUND_REQUESTED",
+    entityType: "REFUND",
+    entityId: id,
+    metadata: { paymentId: payment.id, amountCents: payment.amount_cents },
+  });
 
   await createNotification(env.DB, {
     userId: user.id,
@@ -67,6 +76,7 @@ export async function getRefundByBooking(env: Env, user: CurrentUser, bookingId:
 
 export async function approveRefund(
   env: Env,
+  admin: CurrentUser,
   id: string,
   req: ProcessRefundRequest,
 ): Promise<RefundResponse> {
@@ -79,6 +89,14 @@ export async function approveRefund(
   if (!updated) throw conflict("Refund is not PENDING");
 
   await paymentRepo.markRefundedById(env.DB, existing.payment_id, now);
+  await recordAudit(env.DB, {
+    userId: existing.student_id,
+    service: "payment",
+    action: "REFUND_APPROVED",
+    entityType: "REFUND",
+    entityId: id,
+    metadata: { by: admin.id, paymentId: existing.payment_id, amountCents: existing.amount_cents },
+  });
   await createNotification(env.DB, {
     userId: existing.student_id,
     type: "REFUND_PROCESSED",
@@ -92,6 +110,7 @@ export async function approveRefund(
 
 export async function rejectRefund(
   env: Env,
+  admin: CurrentUser,
   id: string,
   req: ProcessRefundRequest,
 ): Promise<RefundResponse> {
@@ -102,6 +121,14 @@ export async function rejectRefund(
   const now = nowIso();
   const updated = await repo.updateStatusFromPending(env.DB, id, "REJECTED", req.adminNote ?? null, now);
   if (!updated) throw conflict("Refund is not PENDING");
+  await recordAudit(env.DB, {
+    userId: existing.student_id,
+    service: "payment",
+    action: "REFUND_REJECTED",
+    entityType: "REFUND",
+    entityId: id,
+    metadata: { by: admin.id, paymentId: existing.payment_id },
+  });
 
   await createNotification(env.DB, {
     userId: existing.student_id,

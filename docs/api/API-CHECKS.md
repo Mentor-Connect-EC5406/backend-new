@@ -97,3 +97,8 @@ Known gaps:
 | analytic | GET | /api/reports/{id} | ✅ | ✅ |
 | analytic | PUT | /api/reports/{id} | ✅ | ✅ |
 | analytic | GET | /api/admin/stats | ✅ | ✅ |
+| analytic | GET | /api/admin/analytics | ✅ |  |
+| analytic | GET | /api/admin/activity | ✅ |  |
+| user | GET | /api/admin/users/{id} | ✅ |  |
+| booking | GET | /api/admin/bookings | ✅ |  |
+| payment | GET | /api/admin/payments | ✅ |  |

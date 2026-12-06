@@ -12,6 +12,9 @@ export type AsgardeoClaims = {
   aud: string | string[];
   exp: number;
   nbf?: number;
+  iat?: number;
+  jti?: string;
+  sid?: string;
   email?: string;
 };
 
