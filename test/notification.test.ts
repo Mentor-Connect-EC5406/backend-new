@@ -1,5 +1,21 @@
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { api, approvedMentor, registered } from "./helpers";
+
+// a student and a mentor with a booking; accepted makes it CONFIRMED
+async function bookedPair(accepted = true) {
+  const { mentor, mentorId, slotId } = await approvedMentor();
+  const student = await registered("STUDENT");
+  const { body: booking } = await api("POST", "/api/bookings", { token: student.token, body: { slotId } });
+  if (accepted) await api("POST", `/api/bookings/${booking.id}/accept`, { token: mentor.token });
+  return { student, mentor, mentorId, bookingId: booking.id as string };
+}
+
+const startChat = (from: { token: string }, to: { id: string }) =>
+  api("POST", "/api/conversations", { token: from.token, body: { participantId: to.id } });
+
+const sendText = (from: { token: string }, chatId: string) =>
+  api("POST", `/api/conversations/${chatId}/messages`, { token: from.token, body: { content: "Hello" } });
 
 type Note = { id: string; type: string; channel: string; status: string; readAt: string | null };
 
@@ -39,8 +55,7 @@ describe("notifications", () => {
 
 describe("conversations and messages", () => {
   it("starts one chat per pair and keeps messages and unread counts", async () => {
-    const a = await registered("STUDENT");
-    const b = await registered("MENTOR");
+    const { student: a, mentor: b } = await bookedPair();
     expect((await api("POST", "/api/conversations", { token: a.token, body: { participantId: a.id } })).status).toBe(400);
     expect((await api("POST", "/api/conversations", { token: a.token, body: { participantId: crypto.randomUUID() } })).status).toBe(404);
 
@@ -59,7 +74,7 @@ describe("conversations and messages", () => {
     await api("POST", `/api/conversations/${id}/messages`, { token: b.token, body: { content: "See you tomorrow" } });
 
     const list = await api("GET", "/api/conversations", { token: a.token });
-    expect(list.body[0]).toMatchObject({ id, unreadCount: 1, lastMessage: { content: "See you tomorrow" }, with: { id: b.id, name: "Test User", role: "MENTOR", profileImageKey: null } });
+    expect(list.body[0]).toMatchObject({ id, unreadCount: 1, lastMessage: { content: "See you tomorrow" }, with: { id: b.id, name: "Mentor User", role: "MENTOR", profileImageKey: null } });
     expect((await api("GET", "/api/conversations", { token: b.token })).body[0].with.id).toBe(a.id);
     const page = await api("GET", `/api/conversations/${id}/messages?size=1`, { token: a.token });
     expect(page.body).toMatchObject({ totalElements: 2, totalPages: 2 });
@@ -71,13 +86,66 @@ describe("conversations and messages", () => {
   });
 
   it("is closed to outsiders", async () => {
-    const a = await registered("STUDENT");
-    const b = await registered("MENTOR");
+    const { student: a, mentor: b } = await bookedPair();
     const outsider = await registered("STUDENT");
     const { body: chat } = await api("POST", "/api/conversations", { token: a.token, body: { participantId: b.id } });
     expect((await api("GET", `/api/conversations/${chat.id}/messages`, { token: outsider.token })).status).toBe(403);
     expect((await api("POST", `/api/conversations/${chat.id}/messages`, { token: outsider.token, body: { content: "hi" } })).status).toBe(403);
     expect((await api("POST", `/api/conversations/${crypto.randomUUID()}/messages`, { token: a.token, body: { content: "hi" } })).status).toBe(404);
     expect((await api("GET", "/api/conversations", { token: outsider.token })).body).toEqual([]);
+  });
+});
+
+describe("student to mentor messaging", () => {
+  it("is blocked without a booking or program, also for an existing chat", async () => {
+    const { mentor } = await approvedMentor();
+    const student = await registered("STUDENT");
+    const blocked = await startChat(student, mentor);
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.message).toBe("You can message a mentor only after booking a session with them");
+
+    // a chat the mentor opened earlier: the student can read it but not write
+    const { body: chat } = await startChat(mentor, student);
+    expect((await sendText(mentor, chat.id)).status).toBe(201);
+    expect((await sendText(student, chat.id)).status).toBe(403);
+    expect((await api("POST", `/api/conversations/${chat.id}/attachment-upload-url`, { token: student.token, body: { contentType: "image/png" } })).status).toBe(403);
+    expect((await api("GET", `/api/conversations/${chat.id}/messages`, { token: student.token })).status).toBe(200);
+  });
+
+  it("is blocked for a pending or cancelled booking", async () => {
+    const pending = await bookedPair(false);
+    expect((await startChat(pending.student, pending.mentor)).status).toBe(403);
+
+    const cancelled = await bookedPair();
+    await api("POST", `/api/bookings/${cancelled.bookingId}/cancel`, { token: cancelled.student.token });
+    expect((await startChat(cancelled.student, cancelled.mentor)).status).toBe(403);
+  });
+
+  it("is allowed with an upcoming or completed session", async () => {
+    const upcoming = await bookedPair();
+    const { body: chat } = await startChat(upcoming.student, upcoming.mentor);
+    expect((await sendText(upcoming.student, chat.id)).status).toBe(201);
+
+    const done = await bookedPair();
+    await env.DB.prepare("UPDATE bookings SET status = 'COMPLETED' WHERE id = ?").bind(done.bookingId).run();
+    expect((await startChat(done.student, done.mentor)).status).toBe(201);
+  });
+
+  it("is allowed with an active long-term program", async () => {
+    const { mentor, mentorId } = await approvedMentor();
+    const student = await registered("STUDENT");
+    const startDate = new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10);
+    const { body: program } = await api("POST", "/api/programs", { token: student.token, body: { mentorId, title: "Plan", durationMonths: 6, startDate } });
+    expect((await startChat(student, mentor)).status).toBe(403);
+    await api("POST", `/api/programs/${program.id}/accept`, { token: mentor.token });
+    expect((await startChat(student, mentor)).status).toBe(201);
+  });
+
+  it("does not limit mentors or students messaging other students", async () => {
+    const { mentor } = await approvedMentor();
+    const student = await registered("STUDENT");
+    const other = await registered("STUDENT");
+    expect((await startChat(mentor, student)).status).toBe(201);
+    expect((await startChat(student, other)).status).toBe(201);
   });
 });
