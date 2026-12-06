@@ -226,7 +226,7 @@ export async function declineBooking(
   return detailOf(env.DB, id);
 }
 
-// the student moves a PENDING booking; a CONFIRMED session is moved by the mentor, or by a student's slot change request
+// only the mentor moves a session directly; a student asks through a slot change request
 export async function rescheduleBooking(
   env: Env,
   user: CurrentUser,
@@ -236,10 +236,10 @@ export async function rescheduleBooking(
   const booking = await repo.findById(env.DB, id);
   if (!booking) throw notFound("Booking not found");
   const party = await partyOf(env.DB, booking, user);
-  if (party === "STUDENT" && booking.status !== "PENDING") {
-    throw forbidden("A booked session can only be moved by the mentor. Send a slot change request instead");
+  if (party === "STUDENT") {
+    throw forbidden("A session can only be moved by the mentor. Send a slot change request instead");
   }
-  if (party !== "MENTOR" && party !== "STUDENT") throw forbidden("Not allowed for this booking");
+  if (party !== "MENTOR") throw forbidden("Not allowed for this booking");
   return await moveBooking(env, booking, req.slotId);
 }
 

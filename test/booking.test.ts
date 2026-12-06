@@ -224,14 +224,19 @@ describe("reschedule by the mentor", () => {
     expect(await slotStatus(target)).toBe("BOOKED");
   });
 
+  it("keeps a student from moving a pending booking directly", async () => {
+    const { booking, student, mentor } = await book();
+    const target = await slot(mentor, 72 * HOUR);
+    const direct = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: student.token, body: { slotId: target } });
+    expect(direct.status).toBe(403);
+    expect(direct.body.message).toContain("slot change request");
+  });
+
   it("checks the caller, the body and the new slot", async () => {
     const { booking, student, mentor, slotId } = await book();
     const target = await slot(mentor, 72 * HOUR);
     const path = `/api/bookings/${booking.id}/reschedule`;
     expect((await api("POST", path, { body: { slotId: target } })).status).toBe(401);
-    const direct = await api("POST", path, { token: student.token, body: { slotId: target } });
-    expect(direct.status).toBe(403);
-    expect(direct.body.message).toContain("slot change request");
     const stranger = await registered("STUDENT");
     expect((await api("POST", path, { token: stranger.token, body: { slotId: target } })).status).toBe(403);
     const otherMentorUser = await approvedMentor();

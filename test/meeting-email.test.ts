@@ -33,7 +33,7 @@ describe("meeting emails", () => {
   it("emails both about a rescheduled request, with the old and new time", async () => {
     const { mentor, student, booking } = await booked(false);
     const newSlot = await slot(mentor, 72 * HOUR);
-    const res = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: student.token, body: { slotId: newSlot } });
+    const res = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: mentor.token, body: { slotId: newSlot } });
     expect(res.status).toBe(201);
 
     const [toStudent] = await emails(student.id, "BOOKING_RESCHEDULED");
@@ -48,7 +48,7 @@ describe("meeting emails", () => {
   it("includes the new meeting link when a confirmed session is rescheduled", async () => {
     const { mentor, student, booking } = await booked(true);
     const newSlot = await slot(mentor, 72 * HOUR);
-    const res = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: student.token, body: { slotId: newSlot } });
+    const res = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: mentor.token, body: { slotId: newSlot } });
     expect(res.status).toBe(201);
     const [toStudent] = await emails(student.id, "BOOKING_RESCHEDULED");
     expect(toStudent!.message).toContain(`Meeting link: https://meet.jit.si/mentorconnect-${res.body.id.slice(0, 8)}`);
