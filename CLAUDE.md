@@ -10,7 +10,8 @@
 ## Sprint 2 scope
 - In: auth, user, mentor, booking, notification (incl. conversations and messages), admin user management and verification review
 - Also in: saved mentors, personal student goals and long-term mentorship programs (src/mentorship), reports and GET /api/admin/stats (src/analytic)
-- Out (later): payments and Lemon Squeezy, real email, /api/admin/analytics, bootcamps
+- Out (later): Lemon Squeezy, /api/admin/analytics, bootcamps
+- Email: Amazon SES. queueEmail() writes an EMAIL row (PENDING, unique dedupe_key) to notifications, the cron sends it with retry. GET /api/notifications shows only IN_APP rows
 
 ## Folder structure
 src/
@@ -72,8 +73,8 @@ docs/database/schema/: source schemas from the Spring repo
 - Admin cannot suspend their own account (409)
 
 ## Config and secrets
-- Non-secret settings in wrangler.toml [vars]: ALLOWED_ORIGINS (comma-separated, Cloudflare Pages URL and http://localhost:5173), ASGARDEO_ISSUER, ASGARDEO_JWKS_URL, ASGARDEO_CLIENT_ID, R2_ACCOUNT_ID, R2_BUCKET
-- Secrets: R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY only, through .dev.vars (local) and wrangler secret put (deploy). Never in code, docs, Postman files or git
+- Non-secret settings in wrangler.toml [vars]: ALLOWED_ORIGINS (comma-separated, Cloudflare Pages URL and http://localhost:5173), ASGARDEO_ISSUER, ASGARDEO_JWKS_URL, ASGARDEO_CLIENT_ID, R2_ACCOUNT_ID, R2_BUCKET, SES_REGION, EMAIL_FROM, EMAIL_REPLY_TO (optional), APP_URL (frontend, for email links)
+- Secrets: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY, PAYHERE_MERCHANT_SECRET, through .dev.vars (local) and wrangler secret put (deploy). Never in code, docs, Postman files or git
 
 ## Workflow for Claude Code
 - One task at a time. After each task: npm run typecheck, npm test (add or update tests in test/ for every changed endpoint), npm run dev, test with curl, then stop and list the Postman requests (method, URL, headers, body, expected status for success, 400, 401/403, 404/409)
@@ -89,7 +90,7 @@ docs/database/schema/: source schemas from the Spring repo
 - npx wrangler d1 migrations apply mentorconnect-db --local
 - npx tsc --noEmit (or npm run typecheck for src and test)
 - npm test
-- Developer only: npx wrangler login, npx wrangler d1 create mentorconnect-db, npx wrangler secret put R2_ACCESS_KEY_ID, npx wrangler secret put R2_SECRET_ACCESS_KEY, npx wrangler d1 migrations apply mentorconnect-db --remote, npm run deploy
+- Developer only: npx wrangler login, npx wrangler d1 create mentorconnect-db, npx wrangler secret put R2_ACCESS_KEY_ID, npx wrangler secret put R2_SECRET_ACCESS_KEY, npx wrangler secret put SES_ACCESS_KEY_ID, npx wrangler secret put SES_SECRET_ACCESS_KEY, npx wrangler d1 migrations apply mentorconnect-db --remote, npm run deploy
 
 ## Git (developers, by hand)
 - Branch feature/<name> from dev, PR into dev, merge after review

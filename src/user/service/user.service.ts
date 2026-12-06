@@ -1,6 +1,7 @@
 import type { CurrentUser, Identity } from "../../config/current-user";
 import type { Env } from "../../config/env";
 import { badRequest, conflict, notFound } from "../../exception/api-error";
+import { welcomeEmail } from "../../notification/service/account-email.service";
 import { type Page, toPage } from "../../util/pagination";
 import { MB, createUpload, requireUploaded, type UploadUrlResponse } from "../../util/r2";
 import { nowIso } from "../../util/time";
@@ -64,6 +65,7 @@ export async function register(env: Env, identity: Identity, req: RegisterUserRe
     if (String(e).includes("UNIQUE")) throw conflict("User is already registered");
     throw e;
   }
+  await welcomeEmail(env.DB, { id, role: req.role });
   return toResponse(await getOrThrow(env.DB, id));
 }
 

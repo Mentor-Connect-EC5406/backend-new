@@ -10,7 +10,11 @@ import { goalController } from "./mentorship/controller/goal.controller";
 import { programController } from "./mentorship/controller/program.controller";
 import { expirePendingPrograms } from "./mentorship/service/program.service";
 import { reportController } from "./analytic/controller/report.controller";
+import { paymentController } from "./payment/controller/payment.controller";
+import { refundController } from "./payment/controller/refund.controller";
 import { expirePendingBookings } from "./booking/service/booking-expiry.service";
+import { queueSessionReminders } from "./notification/service/booking-email.service";
+import { sendPendingEmails } from "./notification/service/email.service";
 import { errorHandler, notFoundHandler } from "./exception/error-handler";
 import { nowIso } from "./util/time";
 
@@ -39,6 +43,8 @@ app.route("/", fileController);
 app.route("/", goalController);
 app.route("/", programController);
 app.route("/", reportController);
+app.route("/", paymentController);
+app.route("/", refundController);
 
 app.onError(errorHandler);
 app.notFound(notFoundHandler);
@@ -48,5 +54,7 @@ export default {
   scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(expirePendingBookings(env));
     ctx.waitUntil(expirePendingPrograms(env.DB));
+    ctx.waitUntil(queueSessionReminders(env.DB));
+    ctx.waitUntil(sendPendingEmails(env));
   },
 } satisfies ExportedHandler<Env>;

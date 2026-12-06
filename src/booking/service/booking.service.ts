@@ -1,4 +1,5 @@
 import { ApiError, conflict, forbidden, notFound } from "../../exception/api-error";
+import { bookingEmail } from "../../notification/service/booking-email.service";
 import { createNotification } from "../../notification/service/notification.service";
 import { offsetOf, toPage, type Page } from "../../util/pagination";
 import { nowIso } from "../../util/time";
@@ -16,6 +17,8 @@ import {
 import type { BookingRow } from "../entity/booking.entity";
 import * as repo from "../repository/booking.repository";
 import * as requests from "../repository/reschedule-request.repository";
+import * as paymentRepo from "../../payment/repository/payment.repository";
+import { createMeeting } from "./meeting.service";
 
 const RESPONSE_HOURS = 24;
 const CHANGE_LIMIT_HOURS = 12;
@@ -24,7 +27,43 @@ const CHANGE_LIMIT_HOURS = 12;
 const responseDeadline = (now: string, slotStart: string) =>
   new Date(Math.min(Date.parse(now) + RESPONSE_HOURS * 3600000, Date.parse(slotStart))).toISOString();
 
-const meetingUrlFor = (bookingId: string) => `https://meet.jit.si/mentorconnect-${bookingId.slice(0, 8)}`;
+async function meetingFor(env: Env, b: BookingRow) {
+  return createMeeting(env, {
+    bookingId: b.id,
+    title: b.topic ? `MentorConnect: ${b.topic}` : "MentorConnect mentoring session",
+    start: b.scheduled_start,
+    end: b.scheduled_end,
+    attendeeEmails: await repo.findParticipantEmails(env.DB, b),
+  });
+}
+
+export type ConfirmedBy = "MENTOR" | "PAYMENT";
+
+// the one place a booking becomes CONFIRMED: meeting link, slot BOOKED, both sides notified; false if it was not PENDING
+export async function confirmBooking(env: Env, booking: BookingRow, by: ConfirmedBy): Promise<boolean> {
+  const changed = await repo.confirm(env.DB, booking, newId(), await meetingFor(env, booking), nowIso());
+  if (!changed) return false;
+  const when = formatUtc(booking.scheduled_start);
+  const paid = by === "PAYMENT";
+  const message = paid ? `Payment verified. Your session on ${when} is confirmed` : `Your session on ${when} is confirmed`;
+  await createNotification(env.DB, {
+    userId: booking.student_id,
+    type: "BOOKING_CONFIRMED",
+    title: paid ? "Payment & booking confirmed" : "Booking confirmed",
+    message,
+  });
+  const mentorUser = await mentorUserId(env.DB, booking.mentor_id);
+  if (mentorUser) {
+    await createNotification(env.DB, {
+      userId: mentorUser,
+      type: "BOOKING_CONFIRMED",
+      title: paid ? "Paid session confirmed" : "New session booked",
+      message,
+    });
+  }
+  await bookingEmail(env.DB, "CONFIRMED", booking.id, { confirmedBy: by });
+  return true;
+}
 
 // cancel and reschedule close 12 hours before the start
 function requireChangeWindow(b: BookingRow, action: string) {
@@ -60,7 +99,13 @@ async function mentorUserId(db: D1Database, mentorId: string) {
   return (await repo.findMentor(db, mentorId))?.user_id ?? null;
 }
 
-export async function createBooking(env: Env, user: CurrentUser, req: CreateBookingRequest): Promise<BookingResponse> {
+// a booking made through checkout waits for the payment, which confirms it, so the mentor is not asked to answer
+export async function createBooking(
+  env: Env,
+  user: CurrentUser,
+  req: CreateBookingRequest,
+  { awaitingPayment = false } = {},
+): Promise<BookingResponse> {
   const slot = await repo.findSlot(env.DB, req.slotId);
   if (!slot) throw notFound("Slot not found");
   const mentor = await repo.findMentor(env.DB, slot.mentor_id);
@@ -98,6 +143,16 @@ export async function createBooking(env: Env, user: CurrentUser, req: CreateBook
     throw e;
   }
 
+  if (awaitingPayment) {
+    await createNotification(env.DB, {
+      userId: user.id,
+      type: "BOOKING_CREATED",
+      title: "Booking created",
+      message: `Complete the payment to confirm your session on ${formatUtc(row.scheduled_start)}`,
+    });
+    return detailOf(env.DB, row.id);
+  }
+
   await createNotification(env.DB, {
     userId: user.id,
     type: "BOOKING_CREATED",
@@ -110,6 +165,7 @@ export async function createBooking(env: Env, user: CurrentUser, req: CreateBook
     title: "New booking request",
     message: `A student asked for the session on ${formatUtc(row.scheduled_start)}. Accept or decline it`,
   });
+  await bookingEmail(env.DB, "REQUESTED", row.id);
   return detailOf(env.DB, row.id);
 }
 
@@ -135,20 +191,16 @@ export async function acceptBooking(env: Env, user: CurrentUser, id: string): Pr
   if (booking.status === "CONFIRMED") return detailOf(env.DB, id);
   if (booking.status !== "PENDING") throw conflict("Booking is not PENDING");
 
-  const now = nowIso();
-  if (booking.expires_at && booking.expires_at <= now) throw conflict("Booking has expired");
-  const changed = await repo.confirm(env.DB, booking, newId(), meetingUrlFor(booking.id), now);
+  const latestPayment = await paymentRepo.findLatestByBookingId(env.DB, booking.id);
+  if (latestPayment && latestPayment.status !== "PAID") {
+    throw conflict("Payment must be completed before accepting this booking");
+  }
+
+  if (booking.expires_at && booking.expires_at <= nowIso()) throw conflict("Booking has expired");
+  await confirmBooking(env, booking, "MENTOR");
 
   const updated = (await repo.findById(env.DB, id))!;
   if (updated.status !== "CONFIRMED") throw conflict("Booking was cancelled or expired");
-  if (changed) {
-    const message = `Your session on ${formatUtc(updated.scheduled_start)} is confirmed`;
-    await createNotification(env.DB, { userId: updated.student_id, type: "BOOKING_CONFIRMED", title: "Booking confirmed", message });
-    const mentorUser = await mentorUserId(env.DB, updated.mentor_id);
-    if (mentorUser) {
-      await createNotification(env.DB, { userId: mentorUser, type: "BOOKING_CONFIRMED", title: "New session booked", message });
-    }
-  }
   return detailOf(env.DB, id);
 }
 
@@ -170,10 +222,11 @@ export async function declineBooking(
     title: "Booking declined",
     message: `The mentor declined the session on ${formatUtc(booking.scheduled_start)}`,
   });
+  await bookingEmail(env.DB, "DECLINED", id);
   return detailOf(env.DB, id);
 }
 
-// only the mentor moves a booked session; a student asks through a reschedule request
+// the student moves a PENDING booking; a CONFIRMED session is moved by the mentor, or by a student's slot change request
 export async function rescheduleBooking(
   env: Env,
   user: CurrentUser,
@@ -183,10 +236,10 @@ export async function rescheduleBooking(
   const booking = await repo.findById(env.DB, id);
   if (!booking) throw notFound("Booking not found");
   const party = await partyOf(env.DB, booking, user);
-  if (party === "STUDENT") {
+  if (party === "STUDENT" && booking.status !== "PENDING") {
     throw forbidden("A booked session can only be moved by the mentor. Send a slot change request instead");
   }
-  if (party !== "MENTOR") throw forbidden("Not allowed for this booking");
+  if (party !== "MENTOR" && party !== "STUDENT") throw forbidden("Not allowed for this booking");
   return await moveBooking(env, booking, req.slotId);
 }
 
@@ -219,7 +272,7 @@ export async function moveBooking(env: Env, booking: BookingRow, slotId: string)
   };
 
   try {
-    const session = confirmed ? { id: newId(), meetingUrl: meetingUrlFor(row.id) } : null;
+    const session = confirmed ? { id: newId(), meeting: await meetingFor(env, row) } : null;
     if (!(await repo.reschedule(env.DB, booking, row, slot.version, session))) throw conflict("Slot is not available");
   } catch (e) {
     if (e instanceof ApiError) throw e;
@@ -236,6 +289,7 @@ export async function moveBooking(env: Env, booking: BookingRow, slotId: string)
   if (mentorUser) {
     await createNotification(env.DB, { userId: mentorUser, type: "BOOKING_RESCHEDULED", title: "Booking rescheduled", message });
   }
+  await bookingEmail(env.DB, "RESCHEDULED", row.id, { previousStart: booking.scheduled_start });
   return detailOf(env.DB, row.id);
 }
 
@@ -259,5 +313,6 @@ export async function cancelBooking(
   if (mentorUser) {
     await createNotification(env.DB, { userId: mentorUser, type: "BOOKING_CANCELLED", title: "Booking cancelled", message });
   }
+  await bookingEmail(env.DB, "CANCELLED", id, { cancelledBy: user.role === "MENTOR" ? "MENTOR" : "STUDENT" });
   return detailOf(env.DB, id);
 }

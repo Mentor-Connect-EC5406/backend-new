@@ -1,6 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { admin, api, PDF, PNG, registered, uploadFile } from "./helpers";
+import { admin, api, approvedMentor, PDF, PNG, registered, uploadFile } from "./helpers";
 
 const getFile = (key: string, token?: string) =>
   SELF.fetch(`https://api.test/api/files/${key}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
@@ -78,8 +78,11 @@ describe("verification documents", () => {
 
 describe("chat attachments", () => {
   it("live in the conversation folder and are readable by participants only", async () => {
+    // a student may only chat with a mentor they booked
+    const { mentor: b, slotId } = await approvedMentor();
     const a = await registered("STUDENT");
-    const b = await registered("MENTOR");
+    const { body: booking } = await api("POST", "/api/bookings", { token: a.token, body: { slotId } });
+    await api("POST", `/api/bookings/${booking.id}/accept`, { token: b.token });
     const outsider = await registered("STUDENT");
     const { body: chat } = await api("POST", "/api/conversations", { token: a.token, body: { participantId: b.id } });
     const path = `/api/conversations/${chat.id}/attachment-upload-url`;
