@@ -14,3 +14,14 @@ export type PaymentRow = {
   created_at: string;
   updated_at: string;
 };
+
+// a payment for the admin console with both people and the latest refund
+export type AdminPaymentRow = PaymentRow & {
+  student_name: string | null;
+  student_email: string | null;
+  mentor_user_id: string | null;
+  mentor_name: string | null;
+  refund_id: string | null;
+  refund_status: "PENDING" | "COMPLETED" | "FAILED" | "REJECTED" | null;
+  refund_amount_cents: number | null;
+};

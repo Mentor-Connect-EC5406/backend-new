@@ -34,6 +34,10 @@ userController.get("/api/users", authenticate, requireRole("ADMIN"), async (c) =
   return c.json(await service.listUsers(c.env.DB, query));
 });
 
+userController.get("/api/admin/users/:id", authenticate, requireRole("ADMIN"), async (c) => {
+  return c.json(await service.getAdminUserDetail(c.env.DB, c.req.param("id")));
+});
+
 userController.put("/api/users/:id/status", authenticate, requireRole("ADMIN"), async (c) => {
   const body = await parseBody(c.req.raw, updateStatusSchema);
   return c.json(await service.updateStatus(c.env.DB, c.get("user"), c.req.param("id"), body.accountStatus));

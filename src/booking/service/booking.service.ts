@@ -1,13 +1,18 @@
+import { recordAudit } from "../../analytic/service/audit.service";
 import { ApiError, conflict, forbidden, notFound } from "../../exception/api-error";
 import { bookingEmail } from "../../notification/service/booking-email.service";
 import { createNotification } from "../../notification/service/notification.service";
 import { offsetOf, toPage, type Page } from "../../util/pagination";
+import { toUtcBounds } from "../../util/date-range";
 import { nowIso } from "../../util/time";
 import { newId } from "../../util/uuid";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
 import {
+  toAdminBookingResponse,
   toBookingResponse,
+  type AdminBookingResponse,
+  type AdminListBookingsQuery,
   type BookingResponse,
   type CancelBookingRequest,
   type CreateBookingRequest,
@@ -142,6 +147,14 @@ export async function createBooking(
     if (String(e).includes("UNIQUE")) throw conflict("This time slot has already been booked.");
     throw e;
   }
+  await recordAudit(env.DB, {
+    userId: user.id,
+    service: "booking",
+    action: "BOOKING_CREATED",
+    entityType: "BOOKING",
+    entityId: row.id,
+    metadata: { awaitingPayment },
+  });
 
   if (awaitingPayment) {
     await createNotification(env.DB, {
@@ -197,7 +210,9 @@ export async function acceptBooking(env: Env, user: CurrentUser, id: string): Pr
   }
 
   if (booking.expires_at && booking.expires_at <= nowIso()) throw conflict("Booking has expired");
-  await confirmBooking(env, booking, "MENTOR");
+  if (await confirmBooking(env, booking, "MENTOR")) {
+    await recordAudit(env.DB, { userId: user.id, service: "booking", action: "BOOKING_ACCEPTED", entityType: "BOOKING", entityId: id });
+  }
 
   const updated = (await repo.findById(env.DB, id))!;
   if (updated.status !== "CONFIRMED") throw conflict("Booking was cancelled or expired");
@@ -216,6 +231,7 @@ export async function declineBooking(
   if (!(await repo.cancel(env.DB, booking, req.reason || "Declined by the mentor", nowIso()))) {
     throw conflict("Booking is not PENDING");
   }
+  await recordAudit(env.DB, { userId: user.id, service: "booking", action: "BOOKING_DECLINED", entityType: "BOOKING", entityId: id });
   await createNotification(env.DB, {
     userId: booking.student_id,
     type: "BOOKING_CANCELLED",
@@ -240,11 +256,11 @@ export async function rescheduleBooking(
     throw forbidden("A session can only be moved by the mentor. Send a slot change request instead");
   }
   if (party !== "MENTOR") throw forbidden("Not allowed for this booking");
-  return await moveBooking(env, booking, req.slotId);
+  return await moveBooking(env, booking, req.slotId, user.id);
 }
 
 // the old booking becomes RESCHEDULED and a new one keeps its status on the new slot
-export async function moveBooking(env: Env, booking: BookingRow, slotId: string): Promise<BookingResponse> {
+export async function moveBooking(env: Env, booking: BookingRow, slotId: string, actorId: string): Promise<BookingResponse> {
   if (booking.status !== "PENDING" && booking.status !== "CONFIRMED") throw conflict("Booking cannot be rescheduled");
   requireChangeWindow(booking, "rescheduled");
 
@@ -282,6 +298,14 @@ export async function moveBooking(env: Env, booking: BookingRow, slotId: string)
 
   // an open slot change request for the old booking is answered by this move
   await requests.resolveOpen(env.DB, booking.id, "APPROVED", now, { newBookingId: row.id });
+  await recordAudit(env.DB, {
+    userId: actorId,
+    service: "booking",
+    action: "BOOKING_RESCHEDULED",
+    entityType: "BOOKING",
+    entityId: row.id,
+    metadata: { previousBookingId: booking.id },
+  });
 
   const message = `The session on ${formatUtc(booking.scheduled_start)} moved to ${formatUtc(row.scheduled_start)}`;
   await createNotification(env.DB, { userId: row.student_id, type: "BOOKING_RESCHEDULED", title: "Booking rescheduled", message });
@@ -306,6 +330,7 @@ export async function cancelBooking(
   if (!(await repo.cancel(env.DB, booking, req.reason || null, nowIso()))) throw conflict("Booking is not cancellable");
   const updated = (await repo.findById(env.DB, id))!;
   await requests.resolveOpen(env.DB, id, "CANCELLED", nowIso());
+  await recordAudit(env.DB, { userId: user.id, service: "booking", action: "BOOKING_CANCELLED", entityType: "BOOKING", entityId: id });
 
   const message = `The session on ${formatUtc(updated.scheduled_start)} was cancelled`;
   await createNotification(env.DB, { userId: updated.student_id, type: "BOOKING_CANCELLED", title: "Booking cancelled", message });
@@ -315,4 +340,16 @@ export async function cancelBooking(
   }
   await bookingEmail(env.DB, "CANCELLED", id, { cancelledBy: user.role === "MENTOR" ? "MENTOR" : "STUDENT" });
   return detailOf(env.DB, id);
+}
+
+// every booking for the admin console, filtered on scheduled_start; no meeting link
+export async function listAdminBookings(env: Env, q: AdminListBookingsQuery): Promise<Page<AdminBookingResponse>> {
+  const { fromIso, toIso } = toUtcBounds(q.from, q.to);
+  const { rows, total } = await repo.listForAdmin(
+    env.DB,
+    { fromIso, toIso, status: q.status ?? null, userId: q.userId ?? null },
+    q.size,
+    offsetOf(q),
+  );
+  return toPage(rows.map(toAdminBookingResponse), q, total);
 }

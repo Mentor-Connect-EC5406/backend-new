@@ -1,3 +1,4 @@
+import { recordAudit } from "../../analytic/service/audit.service";
 import type { Env } from "../../config/env";
 import { bookingEmail } from "../../notification/service/booking-email.service";
 import { createNotification } from "../../notification/service/notification.service";
@@ -12,6 +13,14 @@ export async function expirePendingBookings(env: Env): Promise<void> {
   const now = nowIso();
   for (const booking of await repo.findExpired(env.DB, now, BATCH_LIMIT)) {
     if (!(await repo.expire(env.DB, booking, now))) continue;
+    await recordAudit(env.DB, {
+      userId: null,
+      service: "booking",
+      action: "BOOKING_CANCELLED",
+      entityType: "BOOKING",
+      entityId: booking.id,
+      metadata: { reason: "EXPIRED", studentId: booking.student_id },
+    });
     await createNotification(env.DB, {
       userId: booking.student_id,
       type: "BOOKING_CANCELLED",

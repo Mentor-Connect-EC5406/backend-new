@@ -5,6 +5,7 @@ import type { AppEnv } from "../../config/env";
 import { pageQuerySchema } from "../../util/pagination";
 import { parse, parseBody } from "../../util/validate";
 import {
+  adminListBookingsQuerySchema,
   cancelBookingSchema,
   createBookingSchema,
   createReviewSchema,
@@ -33,6 +34,11 @@ bookingController.post("/api/bookings", authenticate, requireRole("STUDENT"), as
 bookingController.get("/api/bookings", authenticate, requireRole("STUDENT", "MENTOR"), async (c) => {
   const q = parse(listBookingsQuerySchema, c.req.query());
   return c.json(await bookings.listBookings(c.env, c.get("user"), q), 200);
+});
+
+bookingController.get("/api/admin/bookings", authenticate, requireRole("ADMIN"), async (c) => {
+  const q = parse(adminListBookingsQuerySchema, c.req.query());
+  return c.json(await bookings.listAdminBookings(c.env, q), 200);
 });
 
 bookingController.get("/api/bookings/:id", authenticate, async (c) => {

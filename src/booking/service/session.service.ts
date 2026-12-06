@@ -1,3 +1,4 @@
+import { recordAudit } from "../../analytic/service/audit.service";
 import { conflict, notFound } from "../../exception/api-error";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
@@ -30,6 +31,7 @@ export async function startSession(env: Env, user: CurrentUser, bookingId: strin
 
   const result = await repo.start(env.DB, session.id, new Date(now).toISOString());
   if (result.meta.changes !== 1) throw conflict("Session already started");
+  await recordAudit(env.DB, { userId: user.id, service: "booking", action: "SESSION_STARTED", entityType: "BOOKING", entityId: bookingId });
   return toSessionResponse((await repo.findByBooking(env.DB, bookingId))!);
 }
 
@@ -44,5 +46,6 @@ export async function completeSession(env: Env, user: CurrentUser, bookingId: st
   if (!(await repo.complete(env.DB, session.id, bookingId, new Date().toISOString()))) {
     throw conflict("Session cannot be completed");
   }
+  await recordAudit(env.DB, { userId: user.id, service: "booking", action: "SESSION_COMPLETED", entityType: "BOOKING", entityId: bookingId });
   return toSessionResponse((await repo.findByBooking(env.DB, bookingId))!);
 }

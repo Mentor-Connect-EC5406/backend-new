@@ -1,3 +1,4 @@
+import { recordAudit } from "../../analytic/service/audit.service";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
 import { badRequest, conflict, notFound } from "../../exception/api-error";
@@ -60,6 +61,7 @@ export async function submit(
   await requireUploaded(env, req.documentKey, "documentKey", DOCUMENT_MAX_BYTES);
   const id = newId();
   await repo.insert(db, id, mentor.id, req.documentKey, nowIso());
+  await recordAudit(db, { userId: me.id, service: "mentor", action: "VERIFICATION_SUBMITTED", entityType: "VERIFICATION", entityId: id });
   await verificationSubmittedEmails(db, id, mentor.id);
   return toResponse((await repo.findById(db, id))!);
 }
@@ -90,6 +92,14 @@ export async function review(
     reviewedBy: admin.id,
     reviewNote: req.reviewNote ?? null,
     now: nowIso(),
+  });
+  await recordAudit(db, {
+    userId: await repo.findMentorUserId(db, v.mentor_id),
+    service: "mentor",
+    action: req.status === "APPROVED" ? "VERIFICATION_APPROVED" : "VERIFICATION_REJECTED",
+    entityType: "VERIFICATION",
+    entityId: id,
+    metadata: { by: admin.id, mentorId: v.mentor_id },
   });
   await verificationReviewedEmail(db, { id, mentorId: v.mentor_id, status: req.status, reviewNote: req.reviewNote ?? null });
   return toResponse((await repo.findById(db, id))!);

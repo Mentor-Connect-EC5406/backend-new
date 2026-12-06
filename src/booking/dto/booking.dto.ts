@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { adminListQuerySchema, rangeRefine } from "../../util/date-range";
 import { pageQuerySchema } from "../../util/pagination";
-import type { BookingDetailRow, MentorReviewRow, ReviewRow, SessionRow } from "../entity/booking.entity";
+import type { AdminBookingRow, BookingDetailRow, MentorReviewRow, ReviewRow, SessionRow } from "../entity/booking.entity";
 
 export const createBookingSchema = z.object({
   slotId: z.string().uuid("must be a valid UUID"),
@@ -12,6 +13,10 @@ export const listBookingsQuerySchema = pageQuerySchema.extend({
     .enum(["PENDING", "CONFIRMED", "COMPLETED", "CANCELLED", "RESCHEDULED", "NO_SHOW"], { error: "must be a booking status" })
     .optional(),
 });
+
+export const adminListBookingsQuerySchema = adminListQuerySchema
+  .extend({ status: listBookingsQuerySchema.shape.status })
+  .superRefine(rangeRefine);
 
 export const cancelBookingSchema = z.object({
   reason: z.string().trim().max(500).optional(),
@@ -32,6 +37,7 @@ export const listReviewsQuerySchema = pageQuerySchema.extend({
 
 export type CreateBookingRequest = z.infer<typeof createBookingSchema>;
 export type ListBookingsQuery = z.infer<typeof listBookingsQuerySchema>;
+export type AdminListBookingsQuery = z.infer<typeof adminListBookingsQuerySchema>;
 export type CancelBookingRequest = z.infer<typeof cancelBookingSchema>;
 export type RescheduleBookingRequest = z.infer<typeof rescheduleBookingSchema>;
 export type CreateReviewRequest = z.infer<typeof createReviewSchema>;
@@ -135,4 +141,54 @@ export const toReviewResponse = (r: ReviewRow): ReviewResponse => ({
   rating: r.rating,
   comment: r.comment,
   createdAt: r.created_at,
+});
+
+export type AdminBookingResponse = {
+  id: string;
+  studentId: string;
+  studentName: string | null;
+  studentEmail: string | null;
+  mentorId: string;
+  mentorUserId: string | null;
+  mentorName: string | null;
+  mentorEmail: string | null;
+  scheduledStart: string;
+  scheduledEnd: string;
+  topic: string | null;
+  status: string;
+  priceCents: number;
+  currency: string;
+  cancellationReason: string | null;
+  rescheduledFromId: string | null;
+  meetingProvider: string | null;
+  actualStart: string | null;
+  actualEnd: string | null;
+  paymentStatus: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export const toAdminBookingResponse = (r: AdminBookingRow): AdminBookingResponse => ({
+  id: r.id,
+  studentId: r.student_id,
+  studentName: r.student_name,
+  studentEmail: r.student_email,
+  mentorId: r.mentor_id,
+  mentorUserId: r.mentor_user_id,
+  mentorName: r.mentor_name,
+  mentorEmail: r.mentor_email,
+  scheduledStart: r.scheduled_start,
+  scheduledEnd: r.scheduled_end,
+  topic: r.topic,
+  status: r.status,
+  priceCents: r.price_cents,
+  currency: r.currency,
+  cancellationReason: r.cancellation_reason,
+  rescheduledFromId: r.rescheduled_from_id,
+  meetingProvider: r.meeting_provider,
+  actualStart: r.actual_start,
+  actualEnd: r.actual_end,
+  paymentStatus: r.payment_status,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
 });
