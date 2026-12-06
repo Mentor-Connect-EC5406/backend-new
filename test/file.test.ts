@@ -77,7 +77,7 @@ describe("verification documents", () => {
 });
 
 describe("chat attachments", () => {
-  it("live in the conversation folder and are readable by participants only", async () => {
+  it("live in the conversation folder and are readable by participants and the admin", async () => {
     // a student may only chat with a mentor they booked
     const { mentor: b, slotId } = await approvedMentor();
     const a = await registered("STUDENT");
@@ -101,7 +101,9 @@ describe("chat attachments", () => {
 
     expect((await getFile(res.body.key, b.token)).status).toBe(200);
     expect((await getFile(res.body.key, outsider.token)).status).toBe(403);
-    expect((await getFile(res.body.key, (await admin()).token)).status).toBe(403);
+    expect((await getFile(res.body.key)).status).toBe(401);
+    // the admin chat view shows attachments too
+    expect((await getFile(res.body.key, (await admin()).token)).status).toBe(200);
   });
 });
 

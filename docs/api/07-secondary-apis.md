@@ -279,7 +279,7 @@ Admin chat view (read-only, Access: Admin):
   "createdAt": "2026-11-01T10:00:00.000Z"
 }
 ```
-`userId` (UUID) keeps only chats that user is in, `400` when it is not a UUID. `GET .../messages` gives a page of MessageResponse, `404` conversation not found. Reading here never marks messages as read. Both give `401` without a token and `403` for other roles.
+`userId` (UUID) keeps only chats that user is in, `400` when it is not a UUID. `GET .../messages` gives a page of MessageResponse, `404` conversation not found. Reading here never marks messages as read. The admin can also open a message's `attachmentKey` with `GET /api/files/{key}` (otherwise only the chat's participants can). Both give `401` without a token and `403` for other roles.
 
 Chat uses polling in this version. Real-time delivery (WebSocket) is a later improvement.
 
