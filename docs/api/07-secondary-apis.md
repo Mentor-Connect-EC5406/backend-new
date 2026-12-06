@@ -250,12 +250,14 @@ MessageResponse:
 ```json
 { "participantId": "8d2e7a10-5b3c-4d6e-9f01-2a3b4c5d6e7f" }
 ```
-`POST /api/conversations`: `201` ConversationResponse when new, `200` when it already exists, `404` user not found, `400` chatting with yourself.
+`POST /api/conversations`: `201` ConversationResponse when new, `200` when it already exists, `404` user not found, `400` chatting with yourself, `403` student to mentor without a session (rule below).
 
 ```json
 { "content": "See you tomorrow", "attachmentKey": null }
 ```
-`POST .../messages`: `content` is required, up to 1000 characters. `201` MessageResponse, `403` not a participant.
+`POST .../messages`: `content` is required, up to 1000 characters. `201` MessageResponse, `403` not a participant or student to mentor without a session.
+
+Student to mentor rule: a STUDENT can start a chat with, send a message to or upload an attachment for a MENTOR only with a booking that is `CONFIRMED` or `COMPLETED`, or a mentorship program that is `ACTIVE` or `COMPLETED`, between them. Otherwise these three endpoints give `403` with the message "You can message a mentor only after booking a session with them". Reading an existing chat is not limited. Mentors and student to student chats are not limited.
 
 Chat uses polling in this version. Real-time delivery (WebSocket) is a later improvement.
 
