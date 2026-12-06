@@ -9,8 +9,9 @@
 
 ## Sprint 2 scope
 - In: auth, user, mentor, booking, notification (incl. conversations and messages), admin user management and verification review
-- Also in: saved mentors, personal student goals (src/mentorship), reports and GET /api/admin/stats (src/analytic)
-- Out (later): payments and Lemon Squeezy, real email, /api/admin/analytics, mentorship programs
+- Also in: saved mentors, personal student goals and long-term mentorship programs (src/mentorship), reports and GET /api/admin/stats (src/analytic)
+- Out (later): Lemon Squeezy, /api/admin/analytics, bootcamps
+- Email: Amazon SES. queueEmail() writes an EMAIL row (PENDING, unique dedupe_key) to notifications, the cron sends it with retry. GET /api/notifications shows only IN_APP rows
 
 ## Folder structure
 src/
@@ -66,12 +67,14 @@ docs/database/schema/: source schemas from the Spring repo
 - Cron (every minute): cancel expired PENDING bookings and set their slot back to AVAILABLE
 - POST /api/bookings/{id}/session/complete: only the student of the booking, after scheduledStart. Booking and session COMPLETED
 - Reviews only for COMPLETED bookings (trigger trg_reviews_require_completed), comment 20 to 1000 characters. Update the mentor rating after a review
-- Notifications: other modules call the notification service function (no HTTP). Create one on booking created, confirmed and cancelled
+- Notifications: other modules call the notification service function (no HTTP). Create one on booking created, confirmed and cancelled, and on program requested, accepted, declined, cancelled and completed
+- Programs: a STUDENT requests one from a public mentor (PENDING), only the mentor accepts (ACTIVE) or declines (DECLINED). One PENDING or ACTIVE program per student and mentor (409). Goals, tasks, progress and notes only on ACTIVE programs
+- Cron also cancels PENDING programs whose start date has passed
 - Admin cannot suspend their own account (409)
 
 ## Config and secrets
-- Non-secret settings in wrangler.toml [vars]: ALLOWED_ORIGINS (comma-separated, Cloudflare Pages URL and http://localhost:5173), ASGARDEO_ISSUER, ASGARDEO_JWKS_URL, ASGARDEO_CLIENT_ID, R2_ACCOUNT_ID, R2_BUCKET
-- Secrets: R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY only, through .dev.vars (local) and wrangler secret put (deploy). Never in code, docs, Postman files or git
+- Non-secret settings in wrangler.toml [vars]: ALLOWED_ORIGINS (comma-separated, Cloudflare Pages URL and http://localhost:5173), ASGARDEO_ISSUER, ASGARDEO_JWKS_URL, ASGARDEO_CLIENT_ID, R2_ACCOUNT_ID, R2_BUCKET, SES_REGION, EMAIL_FROM, EMAIL_REPLY_TO (optional), APP_URL (frontend, for email links)
+- Secrets: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY, PAYHERE_MERCHANT_SECRET, through .dev.vars (local) and wrangler secret put (deploy). Never in code, docs, Postman files or git
 
 ## Workflow for Claude Code
 - One task at a time. After each task: npm run typecheck, npm test (add or update tests in test/ for every changed endpoint), npm run dev, test with curl, then stop and list the Postman requests (method, URL, headers, body, expected status for success, 400, 401/403, 404/409)
@@ -87,7 +90,7 @@ docs/database/schema/: source schemas from the Spring repo
 - npx wrangler d1 migrations apply mentorconnect-db --local
 - npx tsc --noEmit (or npm run typecheck for src and test)
 - npm test
-- Developer only: npx wrangler login, npx wrangler d1 create mentorconnect-db, npx wrangler secret put R2_ACCESS_KEY_ID, npx wrangler secret put R2_SECRET_ACCESS_KEY, npx wrangler d1 migrations apply mentorconnect-db --remote, npm run deploy
+- Developer only: npx wrangler login, npx wrangler d1 create mentorconnect-db, npx wrangler secret put R2_ACCESS_KEY_ID, npx wrangler secret put R2_SECRET_ACCESS_KEY, npx wrangler secret put SES_ACCESS_KEY_ID, npx wrangler secret put SES_SECRET_ACCESS_KEY, npx wrangler d1 migrations apply mentorconnect-db --remote, npm run deploy
 
 ## Git (developers, by hand)
 - Branch feature/<name> from dev, PR into dev, merge after review

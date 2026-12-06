@@ -1,7 +1,30 @@
 import type { ConversationListRow, MessageRow } from "../entity/notification.entity";
 
-export const userExists = async (db: D1Database, userId: string) =>
-  (await db.prepare("SELECT 1 AS found FROM users WHERE id = ?").bind(userId).first()) !== null;
+export const findRole = async (db: D1Database, userId: string) =>
+  (await db.prepare("SELECT role FROM users WHERE id = ?").bind(userId).first<{ role: string }>())?.role ?? null;
+
+// the other person in a direct chat
+export const otherParticipant = (db: D1Database, conversationId: string, userId: string) =>
+  db
+    .prepare(
+      `SELECT u.id, u.role FROM conversation_participants p JOIN users u ON u.id = p.user_id
+       WHERE p.conversation_id = ? AND p.user_id != ? LIMIT 1`,
+    )
+    .bind(conversationId, userId)
+    .first<{ id: string; role: string }>();
+
+// a confirmed or completed booking, or an active or completed program, between the student and the mentor's user
+export const hasMentorRelation = async (db: D1Database, studentId: string, mentorUserId: string) =>
+  (await db
+    .prepare(
+      `SELECT 1 AS found FROM mentors m
+       WHERE m.user_id = ?2 AND (
+         EXISTS (SELECT 1 FROM bookings b WHERE b.mentor_id = m.id AND b.student_id = ?1 AND b.status IN ('CONFIRMED', 'COMPLETED'))
+         OR EXISTS (SELECT 1 FROM mentorship_programs p WHERE p.mentor_id = m.id AND p.student_id = ?1 AND p.status IN ('ACTIVE', 'COMPLETED'))
+       )`,
+    )
+    .bind(studentId, mentorUserId)
+    .first()) !== null;
 
 export const conversationExists = async (db: D1Database, id: string) =>
   (await db.prepare("SELECT 1 AS found FROM conversations WHERE id = ?").bind(id).first()) !== null;

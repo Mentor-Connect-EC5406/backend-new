@@ -1,4 +1,5 @@
 import type { Env } from "../../config/env";
+import { bookingEmail } from "../../notification/service/booking-email.service";
 import { createNotification } from "../../notification/service/notification.service";
 import { nowIso } from "../../util/time";
 import * as repo from "../repository/booking.repository";
@@ -17,5 +18,6 @@ export async function expirePendingBookings(env: Env): Promise<void> {
       title: "Booking expired",
       message: `Your session on ${formatUtc(booking.scheduled_start)} was not accepted in time and was cancelled`,
     });
+    await bookingEmail(env.DB, "EXPIRED", booking.id);
   }
 }
