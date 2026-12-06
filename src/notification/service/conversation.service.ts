@@ -41,6 +41,20 @@ async function requireParticipant(db: D1Database, conversationId: string, userId
   if (!(await repo.isParticipant(db, conversationId, userId))) throw forbidden("Not a participant of this conversation");
 }
 
+// a student may message a mentor only with a confirmed or completed session, or an active or completed program
+async function requireMentorRelation(db: D1Database, user: CurrentUser, otherId: string, otherRole: string) {
+  if (user.role !== "STUDENT" || otherRole !== "MENTOR") return;
+  if (!(await repo.hasMentorRelation(db, user.id, otherId))) {
+    throw forbidden("You can message a mentor only after booking a session with them");
+  }
+}
+
+// checks the rule against the other person of an existing chat
+async function requireCanWrite(db: D1Database, user: CurrentUser, conversationId: string) {
+  const other = await repo.otherParticipant(db, conversationId, user.id);
+  if (other) await requireMentorRelation(db, user, other.id, other.role);
+}
+
 export async function startConversation(
   env: Env,
   user: CurrentUser,
@@ -49,7 +63,9 @@ export async function startConversation(
   if (req.participantId === user.id) {
     throw badRequest("Validation failed", [{ field: "participantId", message: "must not be yourself" }]);
   }
-  if (!(await repo.userExists(env.DB, req.participantId))) throw notFound("User not found");
+  const otherRole = await repo.findRole(env.DB, req.participantId);
+  if (!otherRole) throw notFound("User not found");
+  await requireMentorRelation(env.DB, user, req.participantId, otherRole);
 
   let id = await repo.findDirect(env.DB, user.id, req.participantId);
   const created = id === null;
@@ -82,6 +98,7 @@ export async function sendMessage(
   req: SendMessageRequest,
 ): Promise<MessageResponse> {
   await requireParticipant(env.DB, conversationId, user.id);
+  await requireCanWrite(env.DB, user, conversationId);
   const key = req.attachmentKey ?? null;
   // an attachment must be uploaded into this conversation's folder
   if (key) {
@@ -118,5 +135,6 @@ export async function attachmentUploadUrl(
   req: AttachmentUploadUrlRequest,
 ): Promise<UploadUrlResponse> {
   await requireParticipant(env.DB, conversationId, user.id);
+  await requireCanWrite(env.DB, user, conversationId);
   return createUpload(env, `attachments/${conversationId}`, req.contentType);
 }
