@@ -1,6 +1,6 @@
-import { env } from "cloudflare:test";
+﻿import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { api, approvedMentor, registered } from "./helpers";
+import { admin, api, approvedMentor, registered } from "./helpers";
 
 // a student and a mentor with a booking; accepted makes it CONFIRMED
 async function bookedPair(accepted = true) {
@@ -93,6 +93,52 @@ describe("conversations and messages", () => {
     expect((await api("POST", `/api/conversations/${chat.id}/messages`, { token: outsider.token, body: { content: "hi" } })).status).toBe(403);
     expect((await api("POST", `/api/conversations/${crypto.randomUUID()}/messages`, { token: a.token, body: { content: "hi" } })).status).toBe(404);
     expect((await api("GET", "/api/conversations", { token: outsider.token })).body).toEqual([]);
+  });
+});
+
+describe("admin conversation view", () => {
+  it("lists every chat with its people and filters by user", async () => {
+    const { student, mentor } = await bookedPair();
+    const { body: chat } = await startChat(student, mentor);
+    await sendText(student, chat.id);
+    const other = await registered("STUDENT");
+    const { body: otherChat } = await startChat(mentor, other);
+    const adm = await admin();
+
+    const all = await api("GET", "/api/admin/conversations?size=100", { token: adm.token });
+    expect(all.status).toBe(200);
+    const ids = all.body.content.map((c: { id: string }) => c.id);
+    expect(ids).toEqual(expect.arrayContaining([chat.id, otherChat.id]));
+
+    const mine = await api("GET", `/api/admin/conversations?userId=${student.id}`, { token: adm.token });
+    expect(mine.body.totalElements).toBe(1);
+    const row = mine.body.content[0];
+    expect(row).toMatchObject({ id: chat.id, messageCount: 1, lastMessage: { content: "Hello" } });
+    expect(row.participants).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: student.id, role: "STUDENT", email: student.email }),
+      expect.objectContaining({ id: mentor.id, role: "MENTOR" }),
+    ]));
+    expect((await api("GET", "/api/admin/conversations?userId=x", { token: adm.token })).status).toBe(400);
+  });
+
+  it("reads messages without marking them read", async () => {
+    const { student, mentor } = await bookedPair();
+    const { body: chat } = await startChat(student, mentor);
+    await sendText(student, chat.id);
+    const adm = await admin();
+
+    const page = await api("GET", `/api/admin/conversations/${chat.id}/messages`, { token: adm.token });
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({ totalElements: 1, content: [{ content: "Hello", senderId: student.id, readAt: null }] });
+    expect((await api("GET", "/api/conversations", { token: mentor.token })).body[0].unreadCount).toBe(1);
+    expect((await api("GET", `/api/admin/conversations/${crypto.randomUUID()}/messages`, { token: adm.token })).status).toBe(404);
+  });
+
+  it("is for admins only", async () => {
+    const { student } = await bookedPair();
+    expect((await api("GET", "/api/admin/conversations")).status).toBe(401);
+    expect((await api("GET", "/api/admin/conversations", { token: student.token })).status).toBe(403);
+    expect((await api("GET", `/api/admin/conversations/${crypto.randomUUID()}/messages`, { token: student.token })).status).toBe(403);
   });
 });
 

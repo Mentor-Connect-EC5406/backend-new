@@ -1,4 +1,4 @@
-import type { ConversationListRow, MessageRow } from "../entity/notification.entity";
+import type { AdminConversationRow, ConversationListRow, MessageRow } from "../entity/notification.entity";
 
 export const findRole = async (db: D1Database, userId: string) =>
   (await db.prepare("SELECT role FROM users WHERE id = ?").bind(userId).first<{ role: string }>())?.role ?? null;
@@ -89,6 +89,32 @@ export async function listMessages(db: D1Database, conversationId: string, limit
   ]);
   return {
     rows: rows!.results as MessageRow[],
+    total: (count!.results[0] as { total: number }).total,
+  };
+}
+
+// every chat for the admin, newest activity first, optionally only chats of one user
+export async function listAll(db: D1Database, userId: string | null, limit: number, offset: number) {
+  const filter = "(?1 IS NULL OR EXISTS (SELECT 1 FROM conversation_participants f WHERE f.conversation_id = c.id AND f.user_id = ?1))";
+  const [rows, count] = await db.batch([
+    db
+      .prepare(
+        `SELECT c.id, c.created_at,
+           (SELECT json_group_array(json_object('id', u.id, 'name', u.first_name || ' ' || u.last_name, 'role', u.role, 'email', u.email))
+              FROM conversation_participants p JOIN users u ON u.id = p.user_id WHERE p.conversation_id = c.id) AS participants,
+           (SELECT m.content FROM messages m WHERE m.conversation_id = c.id ORDER BY m.sent_at DESC LIMIT 1) AS last_content,
+           (SELECT MAX(m.sent_at) FROM messages m WHERE m.conversation_id = c.id) AS last_sent_at,
+           (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
+         FROM conversations c
+         WHERE ${filter}
+         ORDER BY COALESCE(last_sent_at, c.created_at) DESC, c.id
+         LIMIT ?2 OFFSET ?3`,
+      )
+      .bind(userId, limit, offset),
+    db.prepare(`SELECT COUNT(*) AS total FROM conversations c WHERE ${filter}`).bind(userId),
+  ]);
+  return {
+    rows: rows!.results as AdminConversationRow[],
     total: (count!.results[0] as { total: number }).total,
   };
 }

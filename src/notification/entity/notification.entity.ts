@@ -41,3 +41,13 @@ export type ConversationListRow = {
   with_role: string | null;
   with_image_key: string | null;
 };
+
+// one row of the admin conversation list, participants is a JSON array
+export type AdminConversationRow = {
+  id: string;
+  created_at: string;
+  participants: string;
+  last_content: string | null;
+  last_sent_at: string | null;
+  message_count: number;
+};
