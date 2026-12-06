@@ -16,6 +16,7 @@ import {
 } from "../dto/booking.dto";
 import type { BookingRow } from "../entity/booking.entity";
 import * as repo from "../repository/booking.repository";
+import * as requests from "../repository/reschedule-request.repository";
 import * as paymentRepo from "../../payment/repository/payment.repository";
 import { createMeeting } from "./meeting.service";
 
@@ -111,7 +112,7 @@ export async function createBooking(
   if (!mentor || mentor.verification_status !== "APPROVED") throw conflict("Mentor is not approved");
   if (mentor.account_status !== "ACTIVE") throw conflict("Mentor is not available");
   if (slot.status !== "AVAILABLE" || Date.parse(slot.start_time) <= Date.now()) {
-    throw conflict("Slot is not available");
+    throw conflict("This time slot has already been booked.");
   }
 
   const now = nowIso();
@@ -135,10 +136,10 @@ export async function createBooking(
   };
 
   try {
-    if (!(await repo.insertWithHold(env.DB, row, slot.version))) throw conflict("Slot is not available");
+    if (!(await repo.insertWithHold(env.DB, row, slot.version))) throw conflict("This time slot has already been booked.");
   } catch (e) {
     if (e instanceof ApiError) throw e;
-    if (String(e).includes("UNIQUE")) throw conflict("Slot is already booked");
+    if (String(e).includes("UNIQUE")) throw conflict("This time slot has already been booked.");
     throw e;
   }
 
@@ -225,18 +226,29 @@ export async function declineBooking(
   return detailOf(env.DB, id);
 }
 
-// the old booking becomes RESCHEDULED and a new one keeps its status on the new slot
+// only the mentor moves a session directly; a student asks through a slot change request
 export async function rescheduleBooking(
   env: Env,
   user: CurrentUser,
   id: string,
   req: RescheduleBookingRequest,
 ): Promise<BookingResponse> {
-  const booking = await loadForParty(env.DB, id, user, ["STUDENT"]);
+  const booking = await repo.findById(env.DB, id);
+  if (!booking) throw notFound("Booking not found");
+  const party = await partyOf(env.DB, booking, user);
+  if (party === "STUDENT") {
+    throw forbidden("A session can only be moved by the mentor. Send a slot change request instead");
+  }
+  if (party !== "MENTOR") throw forbidden("Not allowed for this booking");
+  return await moveBooking(env, booking, req.slotId);
+}
+
+// the old booking becomes RESCHEDULED and a new one keeps its status on the new slot
+export async function moveBooking(env: Env, booking: BookingRow, slotId: string): Promise<BookingResponse> {
   if (booking.status !== "PENDING" && booking.status !== "CONFIRMED") throw conflict("Booking cannot be rescheduled");
   requireChangeWindow(booking, "rescheduled");
 
-  const slot = await repo.findSlot(env.DB, req.slotId);
+  const slot = await repo.findSlot(env.DB, slotId);
   if (!slot) throw notFound("Slot not found");
   if (slot.mentor_id !== booking.mentor_id) throw conflict("The new slot must belong to the same mentor");
   if (slot.status !== "AVAILABLE" || Date.parse(slot.start_time) <= Date.now()) throw conflict("Slot is not available");
@@ -268,6 +280,9 @@ export async function rescheduleBooking(
     throw e;
   }
 
+  // an open slot change request for the old booking is answered by this move
+  await requests.resolveOpen(env.DB, booking.id, "APPROVED", now, { newBookingId: row.id });
+
   const message = `The session on ${formatUtc(booking.scheduled_start)} moved to ${formatUtc(row.scheduled_start)}`;
   await createNotification(env.DB, { userId: row.student_id, type: "BOOKING_RESCHEDULED", title: "Booking rescheduled", message });
   const mentorUser = await mentorUserId(env.DB, row.mentor_id);
@@ -290,6 +305,7 @@ export async function cancelBooking(
 
   if (!(await repo.cancel(env.DB, booking, req.reason || null, nowIso()))) throw conflict("Booking is not cancellable");
   const updated = (await repo.findById(env.DB, id))!;
+  await requests.resolveOpen(env.DB, id, "CANCELLED", nowIso());
 
   const message = `The session on ${formatUtc(updated.scheduled_start)} was cancelled`;
   await createNotification(env.DB, { userId: updated.student_id, type: "BOOKING_CANCELLED", title: "Booking cancelled", message });
