@@ -66,6 +66,8 @@ Known gaps:
 | notification | POST | /api/conversations/{id}/messages | ✅ | ✅ |
 | notification | PUT | /api/conversations/{id}/read | ✅ | ✅ |
 | notification | POST | /api/conversations/{id}/attachment-upload-url | ✅ | ⬜ |
+| notification | GET | /api/admin/conversations | ✅ | ⬜ |
+| notification | GET | /api/admin/conversations/{id}/messages | ✅ | ⬜ |
 | file | GET | /api/files/{key} | ✅ | ⬜ |
 | mentor | GET | /api/students/me/saved-mentors | ✅ | ✅ |
 | mentor | PUT | /api/students/me/saved-mentors/{id} | ✅ | ✅ |

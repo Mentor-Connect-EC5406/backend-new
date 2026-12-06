@@ -9,7 +9,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 // only keys created by the upload-url endpoints
 const KEY_PATTERN = new RegExp(`^(avatars|verifications|attachments)/(${UUID})/${UUID}\\.(jpg|png|webp|pdf)$`);
 
-// avatars are public; verifications go to the admin and the mentor; attachments to participants
+// avatars are public; verifications go to the admin and the mentor; attachments to participants and the admin
 export async function serveFile(env: Env, user: CurrentUser | null, key: string): Promise<Response> {
   const match = KEY_PATTERN.exec(key);
   if (!match) throw notFound("File not found");
@@ -18,7 +18,7 @@ export async function serveFile(env: Env, user: CurrentUser | null, key: string)
   if (folder === "verifications" && user?.role !== "ADMIN" && !(user && (await repo.isOwnMentor(env.DB, ownerId, user.id)))) {
     throw forbidden("Not allowed to read this file");
   }
-  if (folder === "attachments" && !(user && (await repo.isParticipant(env.DB, ownerId, user.id)))) {
+  if (folder === "attachments" && user?.role !== "ADMIN" && !(user && (await repo.isParticipant(env.DB, ownerId, user.id)))) {
     throw forbidden("Not allowed to read this file");
   }
 

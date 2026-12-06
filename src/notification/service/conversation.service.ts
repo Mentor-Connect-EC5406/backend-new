@@ -6,6 +6,8 @@ import { newId } from "../../util/uuid";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
 import type {
+  AdminConversationResponse,
+  AdminConversationsQuery,
   AttachmentUploadUrlRequest,
   ConversationResponse,
   MessageResponse,
@@ -125,6 +127,26 @@ export async function sendMessage(
 export async function markConversationRead(env: Env, user: CurrentUser, conversationId: string): Promise<void> {
   await requireParticipant(env.DB, conversationId, user.id);
   await repo.markReadFromOthers(env.DB, conversationId, user.id, nowIso());
+}
+
+// admin read-only view of every chat
+export async function adminListConversations(env: Env, q: AdminConversationsQuery): Promise<Page<AdminConversationResponse>> {
+  const { rows, total } = await repo.listAll(env.DB, q.userId ?? null, q.size, offsetOf(q));
+  const content = rows.map((r) => ({
+    id: r.id,
+    participants: JSON.parse(r.participants) as AdminConversationResponse["participants"],
+    lastMessage: r.last_content !== null && r.last_sent_at !== null ? { content: r.last_content, sentAt: r.last_sent_at } : null,
+    messageCount: r.message_count,
+    createdAt: r.created_at,
+  }));
+  return toPage(content, q, total);
+}
+
+// does not mark anything as read
+export async function adminListMessages(env: Env, conversationId: string, q: PageQuery): Promise<Page<MessageResponse>> {
+  if (!(await repo.conversationExists(env.DB, conversationId))) throw notFound("Conversation not found");
+  const { rows, total } = await repo.listMessages(env.DB, conversationId, q.size, offsetOf(q));
+  return toPage(rows.map(toMessage), q, total);
 }
 
 // the key is attachments/{conversationId}/...

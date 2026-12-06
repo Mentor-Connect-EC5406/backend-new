@@ -259,6 +259,28 @@ MessageResponse:
 
 Student to mentor rule: a STUDENT can start a chat with, send a message to or upload an attachment for a MENTOR only with a booking that is `CONFIRMED` or `COMPLETED`, or a mentorship program that is `ACTIVE` or `COMPLETED`, between them. Otherwise these three endpoints give `403` with the message "You can message a mentor only after booking a session with them". Reading an existing chat is not limited. Mentors and student to student chats are not limited.
 
+Admin chat view (read-only, Access: Admin):
+
+| Method | Path | Purpose | Access |
+|---|---|---|---|
+| GET | `/api/admin/conversations` | Every chat, newest message first (query: `userId`, `page`, `size`) | Admin |
+| GET | `/api/admin/conversations/{id}/messages` | Messages of any chat, newest first (query: `page`, `size`) | Admin |
+
+`GET /api/admin/conversations` response `200`: page of
+```json
+{
+  "id": "55555555-6666-4777-8888-999999999999",
+  "participants": [
+    { "id": "5f1c0b7e-2d1a-4c55-9a77-1c2f6f3a9b10", "name": "Kasun Fernando", "role": "STUDENT", "email": "kasun@example.com" },
+    { "id": "8d2e7a10-5b3c-4d6e-9f01-2a3b4c5d6e7f", "name": "Nimal Silva", "role": "MENTOR", "email": "nimal@example.com" }
+  ],
+  "lastMessage": { "content": "See you tomorrow", "sentAt": "2026-11-04T18:00:00.000Z" },
+  "messageCount": 12,
+  "createdAt": "2026-11-01T10:00:00.000Z"
+}
+```
+`userId` (UUID) keeps only chats that user is in, `400` when it is not a UUID. `GET .../messages` gives a page of MessageResponse, `404` conversation not found. Reading here never marks messages as read. The admin can also open a message's `attachmentKey` with `GET /api/files/{key}` (otherwise only the chat's participants can). Both give `401` without a token and `403` for other roles.
+
 Chat uses polling in this version. Real-time delivery (WebSocket) is a later improvement.
 
 ## analytic-service

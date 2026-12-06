@@ -20,7 +20,12 @@ export const attachmentUploadUrlSchema = z.object({
   }),
 });
 
+export const adminConversationsQuerySchema = pageQuerySchema.extend({
+  userId: z.string().uuid("must be a valid UUID").optional(),
+});
+
 export type ListNotificationsQuery = z.infer<typeof listNotificationsQuerySchema>;
+export type AdminConversationsQuery = z.infer<typeof adminConversationsQuerySchema>;
 export type AttachmentUploadUrlRequest = z.infer<typeof attachmentUploadUrlSchema>;
 export type StartConversationRequest = z.infer<typeof startConversationSchema>;
 export type SendMessageRequest = z.infer<typeof sendMessageSchema>;
@@ -50,6 +55,14 @@ export type ConversationResponse = {
   with: { id: string; name: string; role: string; profileImageKey: string | null } | null;
   lastMessage: { content: string; sentAt: string } | null;
   unreadCount: number;
+};
+
+export type AdminConversationResponse = {
+  id: string;
+  participants: { id: string; name: string; role: string; email: string }[];
+  lastMessage: { content: string; sentAt: string } | null;
+  messageCount: number;
+  createdAt: string;
 };
 
 export type MessageResponse = {
