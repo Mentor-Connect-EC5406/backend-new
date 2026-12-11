@@ -68,6 +68,7 @@ export type AdminUserDetailResponse = AdminUserListResponse & {
     ratingAvg: number;
     ratingCount: number;
     verificationStatus: "PENDING" | "APPROVED" | "REJECTED";
+    meetingUrl: string | null;
   } | null;
   // amountCents: paid by a student, earned by a mentor (PAID payments)
   stats: { bookings: number; completedSessions: number; cancelledBookings: number; noShows: number; amountCents: number };

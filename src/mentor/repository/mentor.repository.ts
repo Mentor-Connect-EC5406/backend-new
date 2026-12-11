@@ -33,6 +33,12 @@ export async function update(db: D1Database, id: string, r: UpsertMentorRequest,
     .run();
 }
 
+export const updateMeetingLink = (db: D1Database, id: string, url: string | null, now: string) =>
+  db
+    .prepare("UPDATE mentors SET meeting_url = ?, meeting_url_updated_at = ?, updated_at = ? WHERE id = ?")
+    .bind(url, now, now, id)
+    .run();
+
 const SEARCH_ORDER = {
   rating: "m.rating_avg DESC",
   price: "m.hourly_rate_cents ASC",

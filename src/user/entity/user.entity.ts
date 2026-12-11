@@ -34,6 +34,7 @@ export type AdminMentorProfileRow = {
   rating_avg: number;
   rating_count: number;
   verification_status: "PENDING" | "APPROVED" | "REJECTED";
+  meeting_url: string | null;
 };
 
 export type AdminUserStatsRow = {

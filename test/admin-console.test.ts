@@ -39,7 +39,8 @@ async function paidCompletedRefunded() {
   expect((await notify(checkout.body.fields.order_id, checkout.body.fields.amount, "2")).status).toBe(200);
 
   await env.DB.prepare("UPDATE bookings SET scheduled_start = ? WHERE id = ?").bind(new Date(Date.now() - 60_000).toISOString(), bookingId).run();
-  expect((await api("POST", `/api/bookings/${bookingId}/session/complete`, { token: student.token })).status).toBe(200);
+  const done = await api("POST", `/api/bookings/${bookingId}/session/complete`, { token: mentor.token, body: { notes: "Reviewed the CV together" } });
+  expect(done.status).toBe(200);
 
   const refund = await api("POST", "/api/refunds", { token: student.token, body: { bookingId, reason: "Mentor joined late" } });
   expect(refund.status).toBe(201);
@@ -131,11 +132,14 @@ describe("admin console end to end", () => {
       topic: "CV review",
       status: "COMPLETED",
       priceCents: 6000,
-      meetingProvider: "JITSI",
+      meetingProvider: null,
       paymentStatus: "REFUNDED",
     });
     expect(b.actualEnd).not.toBeNull();
-    expect(b).not.toHaveProperty("meetingUrl");
+    // the mentor's current link whatever the status, and the notes
+    expect(b).toMatchObject({ meetingUrl: null, sessionNotes: "Reviewed the CV together" });
+    await api("PUT", "/api/mentors/me/meeting-link", { token: mentor.token, body: { meetingUrl: "https://zoom.us/j/42" } });
+    expect((await api("GET", `/api/admin/bookings?userId=${student.id}`, { token: adm.token })).body.content[0].meetingUrl).toBe("https://zoom.us/j/42");
     // the mentor side finds the same booking
     expect((await api("GET", `/api/admin/bookings?userId=${mentor.id}`, { token: adm.token })).body.content[0].id).toBe(bookingId);
 
@@ -156,7 +160,9 @@ describe("admin console end to end", () => {
     expect((await api("GET", `/api/admin/payments?userId=${mentor.id}&status=REFUNDED`, { token: adm.token })).body.totalElements).toBe(1);
     expect((await api("GET", `/api/admin/payments?userId=${mentor.id}&status=PAID`, { token: adm.token })).body.totalElements).toBe(0);
 
-    expect(await actions(adm.token, student.id, "BOOKING")).toEqual(["SESSION_COMPLETED", "BOOKING_CREATED"]);
+    expect(await actions(adm.token, student.id, "BOOKING")).toEqual(["BOOKING_CREATED"]);
+    // the mentor marks the session done
+    expect(await actions(adm.token, mentor.id, "BOOKING")).toContain("SESSION_COMPLETED");
     expect(await actions(adm.token, student.id, "PAYMENT")).toEqual(["REFUND_APPROVED", "REFUND_REQUESTED", "PAYMENT_PAID"]);
     expect(await actions(adm.token, mentor.id, "ACCOUNT")).toEqual(["VERIFICATION_APPROVED", "VERIFICATION_SUBMITTED", "REGISTER"]);
 
@@ -175,7 +181,7 @@ describe("admin console end to end", () => {
     expect(mentorDetail.body).toMatchObject({
       role: "MENTOR",
       student: null,
-      mentor: { id: mentorId, title: "Engineer", hourlyRateCents: 6000, verificationStatus: "APPROVED" },
+      mentor: { id: mentorId, title: "Engineer", hourlyRateCents: 6000, verificationStatus: "APPROVED", meetingUrl: "https://zoom.us/j/42" },
       stats: { bookings: 1, completedSessions: 1 },
     });
   });

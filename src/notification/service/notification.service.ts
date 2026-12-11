@@ -7,12 +7,14 @@ import type { Env } from "../../config/env";
 import type { ListNotificationsQuery, NewNotification, NotificationResponse } from "../dto/notification.dto";
 import type { NotificationRow } from "../entity/notification.entity";
 import * as repo from "../repository/notification.repository";
+import { queueAll } from "./email.service";
 
 const toResponse = (r: NotificationRow): NotificationResponse => ({
   id: r.id,
   type: r.type,
   title: r.title,
   message: r.message,
+  bookingId: r.booking_id ?? null,
   channel: r.channel,
   status: r.status,
   createdAt: r.created_at,
@@ -36,8 +38,21 @@ export async function createNotification(db: D1Database, n: NewNotification): Pr
     sent_at: now,
     read_at: null,
     created_at: now,
+    dedupe_key: n.dedupeKey ?? null,
+    booking_id: n.bookingId ?? null,
   });
   return id;
+}
+
+// in-app and the same text by email; key is e.g. bookingId:userId, an email problem never fails the caller
+export async function notifyWithEmail(
+  db: D1Database,
+  n: Omit<NewNotification, "dedupeKey"> & { actionPath: string; key: string },
+) {
+  await createNotification(db, { ...n, dedupeKey: `${n.type}:IN_APP:${n.key}` });
+  await queueAll(db, [
+    { userId: n.userId, type: n.type, subject: n.title, message: n.message, actionPath: n.actionPath, dedupeKey: `${n.type}:${n.key}` },
+  ]);
 }
 
 export async function listNotifications(

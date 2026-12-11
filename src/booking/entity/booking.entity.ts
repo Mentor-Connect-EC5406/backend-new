@@ -16,22 +16,32 @@ export type BookingRow = {
   expires_at: string | null;
   created_at: string;
   updated_at: string;
+  // set by the cron and by completion, absent on a row built in code
+  reminder_sent_at?: string | null;
+  completion_reminder_count?: number;
+  completion_reminded_at?: string | null;
+  completed_at?: string | null;
 };
 
 export type BookingDetailRow = BookingRow & {
   student_name: string | null;
   mentor_name: string | null;
-  meeting_url: string | null;
+  mentor_meeting_url: string | null;
+  session_status: SessionRow["status"] | null;
+  session_notes: string | null;
+  payment_status: string | null;
   reviewed: number;
 };
 
-// a booking for the admin console: both people, the session times and the latest payment, never the meeting link
+// a booking for the admin console: both people, the session times, notes, the mentor's current link and the latest payment
 export type AdminBookingRow = BookingRow & {
   student_name: string | null;
   student_email: string | null;
   mentor_user_id: string | null;
   mentor_name: string | null;
   mentor_email: string | null;
+  meeting_url: string | null;
+  session_notes: string | null;
   meeting_provider: string | null;
   actual_start: string | null;
   actual_end: string | null;
@@ -45,6 +55,7 @@ export type SessionRow = {
   meeting_provider: string | null;
   actual_start: string | null;
   actual_end: string | null;
+  notes: string | null;
   status: "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
   created_at: string;
   updated_at: string;

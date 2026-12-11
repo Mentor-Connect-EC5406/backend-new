@@ -34,18 +34,19 @@ describe("booking emails", () => {
     expect(toMentor!.message).toContain("Test User asked for a session");
   });
 
-  it("emails both with the meeting link when the mentor accepts, once", async () => {
+  it("emails both when the mentor accepts, once, with the link", async () => {
     const { mentor, student, booking } = await requested();
+    await api("PUT", "/api/mentors/me/meeting-link", { token: mentor.token, body: { meetingUrl: "https://meet.example.com/m" } });
     expect((await api("POST", `/api/bookings/${booking.id}/accept`, { token: mentor.token })).status).toBe(200);
     expect((await api("POST", `/api/bookings/${booking.id}/accept`, { token: mentor.token })).status).toBe(200);
 
     const confirmed = (await emails(student.id)).filter((e) => e.type === "BOOKING_CONFIRMED");
     expect(confirmed).toHaveLength(1);
     expect(confirmed[0]).toMatchObject({ title: "Your session is confirmed" });
-    expect(confirmed[0]!.message).toContain("Meeting link: https://meet.jit.si/mentorconnect-");
+    expect(confirmed[0]!.message).toContain("Meeting link: https://meet.example.com/m");
     const mentorConfirmed = (await emails(mentor.id)).filter((e) => e.type === "BOOKING_CONFIRMED");
     expect(mentorConfirmed).toHaveLength(1);
-    expect(mentorConfirmed[0]!.message).toContain("Meeting link:");
+    expect(mentorConfirmed[0]!.message).toContain("Meeting link: https://meet.example.com/m");
   });
 
   it("emails the student with the reason when the mentor declines", async () => {

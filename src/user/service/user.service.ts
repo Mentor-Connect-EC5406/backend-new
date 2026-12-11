@@ -156,6 +156,7 @@ export async function getAdminUserDetail(db: D1Database, id: string): Promise<Ad
       ratingAvg: mentor.rating_avg,
       ratingCount: mentor.rating_count,
       verificationStatus: mentor.verification_status,
+      meetingUrl: mentor.meeting_url,
     },
     stats: {
       bookings: stats.bookings,

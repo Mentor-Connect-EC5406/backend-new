@@ -91,7 +91,8 @@ export const findStudentProfile = (db: D1Database, userId: string) =>
 export const findMentorProfile = (db: D1Database, userId: string) =>
   db
     .prepare(
-      `SELECT id, title, organization, industry, bio, experience_years, hourly_rate_cents, rating_avg, rating_count, verification_status
+      `SELECT id, title, organization, industry, bio, experience_years, hourly_rate_cents, rating_avg, rating_count, verification_status,
+         meeting_url
        FROM mentors WHERE user_id = ?`,
     )
     .bind(userId)

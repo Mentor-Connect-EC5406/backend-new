@@ -42,6 +42,29 @@ export const searchMentorsQuerySchema = pageQuerySchema.extend({
   sort: z.enum(["rating", "price", "experience"], { error: "must be rating, price or experience" }).optional(),
 });
 
+const isHttpsUrl = (s: string) => {
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" && u.hostname.includes(".") && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+};
+
+// meeting link: null or "" clears it
+export const meetingLinkSchema = z.object({
+  meetingUrl: z
+    .string({ error: "must be a URL or null" })
+    .trim()
+    .max(500, "must be at most 500 characters")
+    .nullable()
+    .transform((v) => (v === "" ? null : v))
+    .refine((v) => v === null || isHttpsUrl(v), "must be an absolute https:// URL without a username or password"),
+});
+
+export type MeetingLinkRequest = z.infer<typeof meetingLinkSchema>;
+export type MeetingLinkResponse = { meetingUrl: string | null; updatedAt: string | null };
+
 export type UpsertMentorRequest = z.infer<typeof upsertMentorSchema>;
 export type SearchMentorsQuery = z.infer<typeof searchMentorsQuerySchema>;
 
