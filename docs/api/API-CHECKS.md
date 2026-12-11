@@ -28,6 +28,8 @@ Known gaps:
 | user | PUT | /api/students/me/profile | ✅ | ✅ |
 | mentor | GET | /api/mentors/me | ✅ | ✅ |
 | mentor | PUT | /api/mentors/me | ✅ | ✅ |
+| mentor | GET | /api/mentors/me/meeting-link | ✅ | ⬜ |
+| mentor | PUT | /api/mentors/me/meeting-link | ✅ | ⬜ |
 | mentor | GET | /api/mentors | ✅ | ✅ |
 | mentor | GET | /api/mentors/{id} | ✅ | ✅ |
 | mentor | GET | /api/expertise-categories | ✅ | ✅ |
