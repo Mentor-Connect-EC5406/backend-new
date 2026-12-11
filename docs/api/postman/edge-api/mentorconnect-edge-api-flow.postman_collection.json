@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "MentorConnect Edge API - end to end flow",
-    "description": "# MentorConnect Edge API - end to end flow\n\nRuns the whole Sprint 2 flow: accounts, mentor profile, verification, search, booking, session, notifications and chat. Every request has a test script and the status code is in the request name.\n\n## Asgardeo tokens (login is Asgardeo only)\nBefore a run, paste one Asgardeo access token per role into the collection variables: `adminToken`, `mentorToken`, `studentToken`, `outsiderToken`.\nGet each token with the Asgardeo login collection (Authorization > Get New Access Token), logging in as a different Asgardeo test user each time. The admin user must be the one in `migrations/0002_seed.sql`; the other users must not be registered yet, so reset the local database before each run:\n`Remove-Item -Recurse -Force .wrangler\\state` then `npx wrangler d1 migrations apply mentorconnect-db --local`.\nTokens expire after about an hour.\n\n## Before you run\n1. Reset and migrate the local database (see above).\n2. Start the Worker: `npm run dev` (http://127.0.0.1:8787).\n3. Paste the four tokens into the collection variables.\n\n## How to run\nRun the collection from top to bottom with the Collection Runner (or `newman run <file>`). Do not run single requests out of order: ids are saved into collection variables (mentorUserId, studentId, mentorId, slot1Id, bookingId, ...).\n\n## Notes\n- The slot is 3 days ahead, so starting the session (B14) must return 409 `Too early`.\n- A reviews request is not included, because a review needs a COMPLETED session and the start window is 15 minutes before the slot.\n- Change `baseUrl` to test a deployed Worker.",
+    "description": "# MentorConnect Edge API - end to end flow\n\nRuns the whole Sprint 2 flow: accounts, mentor profile, verification, search, booking, session, notifications and chat, and the admin chat view. Every request has a test script and the status code is in the request name.\n\n## Asgardeo tokens (login is Asgardeo only)\nBefore a run, paste one Asgardeo access token per role into the collection variables: `adminToken`, `mentorToken`, `studentToken`, `outsiderToken`.\nGet each token with the Asgardeo login collection (Authorization > Get New Access Token), logging in as a different Asgardeo test user each time. The admin user must be the one in `migrations/0002_seed.sql`; the other users must not be registered yet, so reset the local database before each run:\n`Remove-Item -Recurse -Force .wrangler\\state` then `npx wrangler d1 migrations apply mentorconnect-db --local`.\nTokens expire after about an hour.\n\n## Before you run\n1. Reset and migrate the local database (see above).\n2. Start the Worker: `npm run dev` (http://127.0.0.1:8787).\n3. Paste the four tokens into the collection variables.\n\n## How to run\nRun the collection from top to bottom with the Collection Runner (or `newman run <file>`). Do not run single requests out of order: ids are saved into collection variables (mentorUserId, studentId, mentorId, slot1Id, bookingId, ...).\n\n## Notes\n- The slot is 3 days ahead, so starting the session (B14) must return 409 `Too early`.\n- A reviews request is not included, because a review needs a COMPLETED session and the start window is 15 minutes before the slot.\n- Change `baseUrl` to test a deployed Worker.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -2949,6 +2949,639 @@
                   "const j = pm.response.json();",
                   "pm.test(\"key is under the conversation\", () => pm.expect(j.key.startsWith('attachments/' + pm.collectionVariables.get('conversationId') + '/')).to.be.true);",
                   "pm.test(\"url expires in 300 seconds\", () => pm.expect(j.expiresInSeconds).to.equal(300));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "D. Admin chat view (read-only)",
+      "item": [
+        {
+          "name": "D1. Student gets an attachment upload url (200)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/conversations/{{conversationId}}/attachment-upload-url",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "conversations",
+                "{{conversationId}}",
+                "attachment-upload-url"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{studentToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"contentType\": \"image/png\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.collectionVariables.set(\"attachmentUploadUrl\", j.uploadUrl);",
+                  "pm.collectionVariables.set(\"attachmentKey\", j.key);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D2. Student uploads the attachment to R2 (200)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "image/png"
+              }
+            ],
+            "url": "{{attachmentUploadUrl}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "test attachment"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D3. Student sends a message with the attachment (201)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/conversations/{{conversationId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "conversations",
+                "{{conversationId}}",
+                "messages"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{studentToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Here is my CV draft\",\n  \"attachmentKey\": \"{{attachmentKey}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"attachment is saved\", () => pm.expect(pm.response.json().attachmentKey).to.equal(pm.collectionVariables.get('attachmentKey')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D4. Admin lists all chats (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/conversations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "conversations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"page shape\", () => pm.expect(j).to.have.keys(\"content\", \"page\", \"size\", \"totalElements\", \"totalPages\"));",
+                  "const chat = j.content.find(c => c.id === pm.collectionVariables.get('conversationId'));",
+                  "pm.test(\"has the student and mentor chat\", () => pm.expect(chat).to.exist);",
+                  "pm.test(\"participants have name, role and email\", () => pm.expect(chat.participants.every(p => p.name && p.role && p.email)).to.be.true);",
+                  "pm.test(\"last message is the attachment message\", () => pm.expect(chat.lastMessage.content).to.equal(\"Here is my CV draft\"));",
+                  "pm.test(\"messageCount is at least 2\", () => pm.expect(chat.messageCount).to.be.at.least(2));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D5. Admin filters chats by the student (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/conversations?userId={{studentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "conversations"
+              ],
+              "query": [
+                {
+                  "key": "userId",
+                  "value": "{{studentId}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"only chats of the student\", () => pm.expect(j.content.length > 0 && j.content.every(c => c.participants.some(p => p.id === pm.collectionVariables.get('studentId')))).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D6. userId that is not a UUID (400)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/conversations?userId=abc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "conversations"
+              ],
+              "query": [
+                {
+                  "key": "userId",
+                  "value": "abc"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"fieldErrors has userId\", () => pm.expect(pm.response.json().fieldErrors.some(e => e.field === \"userId\")).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D7. Mentor cannot list all chats (403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/conversations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "conversations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mentorToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D8. List all chats without a token (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/conversations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "conversations"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D9. Admin reads the messages (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/conversations/{{conversationId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "conversations",
+                "{{conversationId}}",
+                "messages"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test(\"newest message first, with the attachment\", () => pm.expect(j.content[0].attachmentKey).to.equal(pm.collectionVariables.get('attachmentKey')));",
+                  "pm.test(\"has every message\", () => pm.expect(j.totalElements).to.be.at.least(2));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D10. Messages of an unknown chat (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/conversations/00000000-0000-4000-8000-000000000000/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "conversations",
+                "00000000-0000-4000-8000-000000000000",
+                "messages"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D11. Student cannot use the admin messages route (403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/conversations/{{conversationId}}/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "conversations",
+                "{{conversationId}}",
+                "messages"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{studentToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D12. Admin reading did not mark the chat read (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/conversations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "conversations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mentorToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"mentor still has the message unread\", () => pm.expect(pm.response.json().some(c => c.id === pm.collectionVariables.get('conversationId') && c.unreadCount >= 1)).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D13. Admin opens the attachment (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/files/{{attachmentKey}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "files",
+                "{{attachmentKey}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D14. Outsider cannot open the attachment (403)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/files/{{attachmentKey}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "files",
+                "{{attachmentKey}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{outsiderToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "D15. Attachment without a token (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/files/{{attachmentKey}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "files",
+                "{{attachmentKey}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 401\", () => pm.response.to.have.status(401));"
                 ]
               }
             }
