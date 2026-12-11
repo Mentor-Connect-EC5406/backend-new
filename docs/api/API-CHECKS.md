@@ -66,6 +66,8 @@ Known gaps:
 | notification | POST | /api/conversations/{id}/messages | ✅ | ✅ |
 | notification | PUT | /api/conversations/{id}/read | ✅ | ✅ |
 | notification | POST | /api/conversations/{id}/attachment-upload-url | ✅ | ⬜ |
+| notification | GET | /api/admin/conversations | ✅ | ⬜ |
+| notification | GET | /api/admin/conversations/{id}/messages | ✅ | ⬜ |
 | file | GET | /api/files/{key} | ✅ | ⬜ |
 | mentor | GET | /api/students/me/saved-mentors | ✅ | ✅ |
 | mentor | PUT | /api/students/me/saved-mentors/{id} | ✅ | ✅ |
@@ -97,3 +99,8 @@ Known gaps:
 | analytic | GET | /api/reports/{id} | ✅ | ✅ |
 | analytic | PUT | /api/reports/{id} | ✅ | ✅ |
 | analytic | GET | /api/admin/stats | ✅ | ✅ |
+| analytic | GET | /api/admin/analytics | ✅ |  |
+| analytic | GET | /api/admin/activity | ✅ |  |
+| user | GET | /api/admin/users/{id} | ✅ |  |
+| booking | GET | /api/admin/bookings | ✅ |  |
+| payment | GET | /api/admin/payments | ✅ |  |

@@ -1,9 +1,11 @@
 import type { RefundDetailRow, RefundRow, RefundStatus } from "../entity/refund.entity";
 
 const DETAIL_SELECT = `
-  SELECT r.*, p.booking_id, p.student_id, p.currency
+  SELECT r.*, p.booking_id, p.student_id, p.currency,
+    u.first_name || ' ' || u.last_name AS student_name, u.email AS student_email
   FROM refunds r
   JOIN payments p ON p.id = r.payment_id
+  LEFT JOIN users u ON u.id = p.student_id
 `;
 
 export async function insertRefund(db: D1Database, row: RefundRow): Promise<void> {

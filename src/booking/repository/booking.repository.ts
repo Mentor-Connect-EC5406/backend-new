@@ -1,4 +1,4 @@
-import type { BookingDetailRow, BookingRow, MentorRow, SlotRow } from "../entity/booking.entity";
+import type { AdminBookingRow, BookingDetailRow, BookingRow, MentorRow, SlotRow } from "../entity/booking.entity";
 import type { Meeting } from "../service/meeting.service";
 
 export const findById = (db: D1Database, id: string) =>
@@ -238,4 +238,39 @@ export async function expire(db: D1Database, b: BookingRow, now: string) {
     releaseSlot(db, b.slot_id, now),
   ]);
   return update!.meta.changes === 1;
+}
+
+// ?1 from and ?2 to on scheduled_start, ?3 status, ?4 user on either side; NULL means any
+const ADMIN_WHERE = `WHERE (?1 IS NULL OR b.scheduled_start >= ?1) AND (?2 IS NULL OR b.scheduled_start < ?2)
+    AND (?3 IS NULL OR b.status = ?3)
+    AND (?4 IS NULL OR b.student_id = ?4 OR b.mentor_id IN (SELECT id FROM mentors WHERE user_id = ?4))`;
+
+export async function listForAdmin(
+  db: D1Database,
+  f: { fromIso: string | null; toIso: string | null; status: string | null; userId: string | null },
+  limit: number,
+  offset: number,
+) {
+  const params = [f.fromIso, f.toIso, f.status, f.userId];
+  const [rows, count] = await db.batch([
+    db
+      .prepare(
+        `SELECT b.*,
+           su.first_name || ' ' || su.last_name AS student_name, su.email AS student_email,
+           m.user_id AS mentor_user_id,
+           mu.first_name || ' ' || mu.last_name AS mentor_name, mu.email AS mentor_email,
+           s.meeting_provider, s.actual_start, s.actual_end,
+           (SELECT p.status FROM payments p WHERE p.booking_id = b.id ORDER BY p.created_at DESC LIMIT 1) AS payment_status
+         FROM bookings b
+         LEFT JOIN users su ON su.id = b.student_id
+         LEFT JOIN mentors m ON m.id = b.mentor_id
+         LEFT JOIN users mu ON mu.id = m.user_id
+         LEFT JOIN mentoring_sessions s ON s.booking_id = b.id
+         ${ADMIN_WHERE}
+         ORDER BY b.scheduled_start DESC, b.created_at DESC LIMIT ?5 OFFSET ?6`,
+      )
+      .bind(...params, limit, offset),
+    db.prepare(`SELECT COUNT(*) AS total FROM bookings b ${ADMIN_WHERE}`).bind(...params),
+  ]);
+  return { rows: rows!.results as AdminBookingRow[], total: (count!.results[0] as { total: number }).total };
 }

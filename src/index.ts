@@ -10,6 +10,7 @@ import { goalController } from "./mentorship/controller/goal.controller";
 import { programController } from "./mentorship/controller/program.controller";
 import { expirePendingPrograms } from "./mentorship/service/program.service";
 import { reportController } from "./analytic/controller/report.controller";
+import { adminController } from "./analytic/controller/admin.controller";
 import { paymentController } from "./payment/controller/payment.controller";
 import { refundController } from "./payment/controller/refund.controller";
 import { expirePendingBookings } from "./booking/service/booking-expiry.service";
@@ -43,6 +44,7 @@ app.route("/", fileController);
 app.route("/", goalController);
 app.route("/", programController);
 app.route("/", reportController);
+app.route("/", adminController);
 app.route("/", paymentController);
 app.route("/", refundController);
 

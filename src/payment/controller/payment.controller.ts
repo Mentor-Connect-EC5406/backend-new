@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { authenticate, requireRole } from "../../config/auth.middleware";
 import type { AppEnv } from "../../config/env";
-import { parseBody } from "../../util/validate";
-import { createPayhereCheckoutSchema } from "../dto/payment.dto";
+import { parse, parseBody } from "../../util/validate";
+import { adminListPaymentsQuerySchema, createPayhereCheckoutSchema } from "../dto/payment.dto";
 import * as payments from "../service/payment.service";
 
 export const paymentController = new Hono<AppEnv>();
@@ -26,6 +26,11 @@ paymentController.post("/api/payments/payhere/notify", async (c) => {
 
 paymentController.get("/api/bookings/:bookingId/payment", authenticate, async (c) => {
   return c.json(await payments.getPaymentByBooking(c.env, c.get("user"), c.req.param("bookingId")), 200);
+});
+
+paymentController.get("/api/admin/payments", authenticate, requireRole("ADMIN"), async (c) => {
+  const q = parse(adminListPaymentsQuerySchema, c.req.query());
+  return c.json(await payments.listAdminPayments(c.env, q), 200);
 });
 
 paymentController.get("/api/payments/:id", authenticate, async (c) => {

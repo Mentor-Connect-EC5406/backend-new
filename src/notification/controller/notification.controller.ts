@@ -1,9 +1,10 @@
 import { Hono } from "hono";
-import { authenticate } from "../../config/auth.middleware";
+import { authenticate, requireRole } from "../../config/auth.middleware";
 import type { AppEnv } from "../../config/env";
 import { pageQuerySchema } from "../../util/pagination";
 import { parse, parseBody } from "../../util/validate";
 import {
+  adminConversationsQuerySchema,
   attachmentUploadUrlSchema,
   listNotificationsQuerySchema,
   sendMessageSchema,
@@ -51,6 +52,16 @@ notificationController.post("/api/conversations/:id/messages", authenticate, asy
 notificationController.put("/api/conversations/:id/read", authenticate, async (c) => {
   await conversations.markConversationRead(c.env, c.get("user"), c.req.param("id"));
   return c.body(null, 204);
+});
+
+notificationController.get("/api/admin/conversations", authenticate, requireRole("ADMIN"), async (c) => {
+  const q = parse(adminConversationsQuerySchema, c.req.query());
+  return c.json(await conversations.adminListConversations(c.env, q), 200);
+});
+
+notificationController.get("/api/admin/conversations/:id/messages", authenticate, requireRole("ADMIN"), async (c) => {
+  const q = parse(pageQuerySchema, c.req.query());
+  return c.json(await conversations.adminListMessages(c.env, c.req.param("id"), q), 200);
 });
 
 notificationController.post("/api/conversations/:id/attachment-upload-url", authenticate, async (c) => {

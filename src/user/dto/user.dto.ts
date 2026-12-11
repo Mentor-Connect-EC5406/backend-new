@@ -45,6 +45,34 @@ export type UserResponse = {
   updatedAt: string;
 };
 
+export type AdminUserListResponse = UserResponse & { lastLoginAt: string | null };
+
+export type AdminUserDetailResponse = AdminUserListResponse & {
+  loginCount: number;
+  student: {
+    university: string | null;
+    faculty: string | null;
+    degree: string | null;
+    academicYear: number | null;
+    bio: string | null;
+    interests: string | null;
+  } | null;
+  mentor: {
+    id: string;
+    title: string | null;
+    organization: string | null;
+    industry: string | null;
+    bio: string | null;
+    experienceYears: number;
+    hourlyRateCents: number;
+    ratingAvg: number;
+    ratingCount: number;
+    verificationStatus: "PENDING" | "APPROVED" | "REJECTED";
+  } | null;
+  // amountCents: paid by a student, earned by a mentor (PAID payments)
+  stats: { bookings: number; completedSessions: number; cancelledBookings: number; noShows: number; amountCents: number };
+};
+
 // saved as JSON with the shared profile sections
 export const studentExtrasSchema = profileExtrasSchema.extend({
   skills: skillsSchema.optional(),

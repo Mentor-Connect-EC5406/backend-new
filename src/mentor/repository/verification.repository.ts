@@ -56,3 +56,6 @@ export async function review(
     db.prepare("UPDATE mentors SET verification_status = ?, updated_at = ? WHERE id = ?").bind(v.status, v.now, v.mentorId),
   ]);
 }
+
+export const findMentorUserId = async (db: D1Database, mentorId: string) =>
+  (await db.prepare("SELECT user_id FROM mentors WHERE id = ?").bind(mentorId).first<{ user_id: string }>())?.user_id ?? null;

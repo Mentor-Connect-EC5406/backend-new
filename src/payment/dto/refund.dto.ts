@@ -29,6 +29,8 @@ export type RefundResponse = {
   paymentId: string;
   bookingId: string;
   studentId: string;
+  studentName: string | null;
+  studentEmail: string | null;
   amountCents: number;
   currency: string;
   reason: string | null;
@@ -43,6 +45,8 @@ export const toRefundResponse = (row: RefundDetailRow): RefundResponse => ({
   paymentId: row.payment_id,
   bookingId: row.booking_id,
   studentId: row.student_id,
+  studentName: row.student_name,
+  studentEmail: row.student_email,
   amountCents: row.amount_cents,
   currency: row.currency,
   reason: row.reason,
