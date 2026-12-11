@@ -7,6 +7,8 @@ import { nowIso } from "../../util/time";
 import { newId } from "../../util/uuid";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
+import * as bookingRepo from "../../booking/repository/booking.repository";
+import * as rescheduleRepo from "../../booking/repository/reschedule-request.repository";
 import * as paymentRepo from "../repository/payment.repository";
 import * as repo from "../repository/refund.repository";
 import {
@@ -89,6 +91,11 @@ export async function approveRefund(
   if (!updated) throw conflict("Refund is not PENDING");
 
   await paymentRepo.markRefundedById(env.DB, existing.payment_id, now);
+  const booking = await bookingRepo.findById(env.DB, existing.booking_id);
+  if (booking && (booking.status === "PENDING" || booking.status === "CONFIRMED")) {
+    await bookingRepo.cancel(env.DB, booking, "Refund approved", now);
+    await rescheduleRepo.resolveOpen(env.DB, booking.id, "CANCELLED", now);
+  }
   await recordAudit(env.DB, {
     userId: existing.student_id,
     service: "payment",

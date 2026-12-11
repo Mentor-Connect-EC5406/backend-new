@@ -1,7 +1,7 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { computePayhereNotifySig } from "../src/payment/service/payment.service";
-import { api, approvedMentor, registered } from "./helpers";
+import { admin, api, approvedMentor, registered } from "./helpers";
 
 // the merchant values vitest.config.ts gives the worker
 const MERCHANT_ID = "1200000";
@@ -63,5 +63,24 @@ describe("paid booking", () => {
     expect((await SELF.fetch("https://api.test/api/payments/payhere/notify", { method: "POST", body: forged })).status).toBe(403);
     expect((await notify(c.fields.order_id, c.fields.amount, "-2")).status).toBe(200);
     expect((await api("GET", `/api/bookings/${c.bookingId}`, { token: student.token })).body.status).toBe("PENDING");
+  });
+
+  it("cancels the booking and frees the slot when an admin approves a refund", async () => {
+    const { mentorId, slotId, student, checkout: c } = await checkout();
+    expect((await notify(c.fields.order_id, c.fields.amount, "2")).status).toBe(200);
+
+    const refund = await api("POST", "/api/refunds", { token: student.token, body: { bookingId: c.bookingId, reason: "Cannot attend" } });
+    expect(refund.status).toBe(201);
+
+    const adm = await admin();
+    const approved = await api("POST", `/api/refunds/${refund.body.id}/approve`, { token: adm.token, body: {} });
+    expect(approved.status).toBe(200);
+
+    const booking = await api("GET", `/api/bookings/${c.bookingId}`, { token: student.token });
+    expect(booking.body.status).toBe("CANCELLED");
+
+    const slots = await api("GET", `/api/mentors/${mentorId}/slots`);
+    expect(slots.status).toBe(200);
+    expect((slots.body as { id: string; status: string }[]).some((s) => s.id === slotId && s.status === "AVAILABLE")).toBe(true);
   });
 });
