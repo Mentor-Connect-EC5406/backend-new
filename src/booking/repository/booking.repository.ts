@@ -1,14 +1,16 @@
 import type { AdminBookingRow, BookingDetailRow, BookingRow, MentorRow, SlotRow } from "../entity/booking.entity";
-import type { Meeting } from "../service/meeting.service";
 
 export const findById = (db: D1Database, id: string) =>
   db.prepare("SELECT * FROM bookings WHERE id = ?").bind(id).first<BookingRow>();
 
-// a booking with the names, open meeting link and review flag the UI shows
+// a booking with the names, review flag and what decides if the mentor's meeting link is shown
 const DETAIL_SQL = `SELECT b.*,
     su.first_name || ' ' || su.last_name AS student_name,
     mu.first_name || ' ' || mu.last_name AS mentor_name,
-    CASE WHEN s.status IN ('SCHEDULED', 'IN_PROGRESS') THEN s.meeting_url END AS meeting_url,
+    m.meeting_url AS mentor_meeting_url,
+    s.status AS session_status,
+    s.notes AS session_notes,
+    (SELECT p.status FROM payments p WHERE p.booking_id = b.id ORDER BY p.created_at DESC LIMIT 1) AS payment_status,
     EXISTS (SELECT 1 FROM reviews r WHERE r.booking_id = b.id) AS reviewed
   FROM bookings b
   LEFT JOIN users su ON su.id = b.student_id
@@ -33,19 +35,6 @@ export const findMentor = (db: D1Database, id: string) =>
     )
     .bind(id)
     .first<MentorRow>();
-
-// both people of a booking, invited to the calendar event behind the meeting link
-export async function findParticipantEmails(db: D1Database, b: BookingRow): Promise<string[]> {
-  const row = await db
-    .prepare(
-      `SELECT su.email AS student_email, mu.email AS mentor_email
-       FROM users su, mentors m JOIN users mu ON mu.id = m.user_id
-       WHERE su.id = ?1 AND m.id = ?2`,
-    )
-    .bind(b.student_id, b.mentor_id)
-    .first<{ student_email: string; mentor_email: string }>();
-  return row ? [row.student_email, row.mentor_email] : [];
-}
 
 export const findMentorIdByUser = async (db: D1Database, userId: string) =>
   (await db.prepare("SELECT id FROM mentors WHERE user_id = ?").bind(userId).first<{ id: string }>())?.id ?? null;
@@ -116,7 +105,7 @@ export async function insertWithHold(db: D1Database, b: BookingRow, slotVersion:
 }
 
 // PENDING (not expired) to CONFIRMED, slot BOOKED, session created; safe to repeat
-export async function confirm(db: D1Database, b: BookingRow, sessionId: string, meeting: Meeting, now: string) {
+export async function confirm(db: D1Database, b: BookingRow, sessionId: string, now: string) {
   const [update] = await db.batch([
     db
       .prepare(
@@ -132,10 +121,10 @@ export async function confirm(db: D1Database, b: BookingRow, sessionId: string, 
       .bind(now, b.slot_id, b.id),
     db
       .prepare(
-        `INSERT OR IGNORE INTO mentoring_sessions (id, booking_id, meeting_url, meeting_provider, status, created_at, updated_at)
-         SELECT ?1, ?2, ?3, ?5, 'SCHEDULED', ?4, ?4 WHERE (SELECT status FROM bookings WHERE id = ?2) = 'CONFIRMED'`,
+        `INSERT OR IGNORE INTO mentoring_sessions (id, booking_id, status, created_at, updated_at)
+         SELECT ?1, ?2, 'SCHEDULED', ?3, ?3 WHERE (SELECT status FROM bookings WHERE id = ?2) = 'CONFIRMED'`,
       )
-      .bind(sessionId, b.id, meeting.url, now, meeting.provider),
+      .bind(sessionId, b.id, now),
   ]);
   return update!.meta.changes === 1;
 }
@@ -167,7 +156,7 @@ export async function reschedule(
   old: BookingRow,
   b: BookingRow,
   slotVersion: number,
-  session: { id: string; meeting: Meeting } | null,
+  sessionId: string | null,
 ) {
   const now = b.created_at;
   const slotStatus = old.status === "CONFIRMED" ? "BOOKED" : "HELD";
@@ -205,14 +194,14 @@ export async function reschedule(
       )
       .bind(now, old.id),
   ];
-  if (session) {
+  if (sessionId) {
     stmts.push(
       db
         .prepare(
-          `INSERT INTO mentoring_sessions (id, booking_id, meeting_url, meeting_provider, status, created_at, updated_at)
-           SELECT ?1, ?2, ?3, ?5, 'SCHEDULED', ?4, ?4 WHERE EXISTS (SELECT 1 FROM bookings WHERE id = ?2)`,
+          `INSERT INTO mentoring_sessions (id, booking_id, status, created_at, updated_at)
+           SELECT ?1, ?2, 'SCHEDULED', ?3, ?3 WHERE EXISTS (SELECT 1 FROM bookings WHERE id = ?2)`,
         )
-        .bind(session.id, b.id, session.meeting.url, now, session.meeting.provider),
+        .bind(sessionId, b.id, now),
     );
   }
   const results = await db.batch(stmts);
@@ -240,6 +229,51 @@ export async function expire(db: D1Database, b: BookingRow, now: string) {
   return update!.meta.changes === 1;
 }
 
+// CONFIRMED bookings starting in (now, until] without the 1 hour reminder
+export const findDueReminders = async (db: D1Database, now: string, until: string, limit: number) =>
+  (
+    await db
+      .prepare(
+        `SELECT id FROM bookings WHERE status = 'CONFIRMED' AND reminder_sent_at IS NULL
+           AND scheduled_start > ?1 AND scheduled_start <= ?2 ORDER BY scheduled_start LIMIT ?3`,
+      )
+      .bind(now, until, limit)
+      .all<{ id: string }>()
+  ).results.map((r) => r.id);
+
+// true for the one run that takes the reminder
+export const claimReminder = async (db: D1Database, id: string, now: string) =>
+  (
+    await db
+      .prepare("UPDATE bookings SET reminder_sent_at = ?1 WHERE id = ?2 AND status = 'CONFIRMED' AND reminder_sent_at IS NULL")
+      .bind(now, id)
+      .run()
+  ).meta.changes === 1;
+
+// ended CONFIRMED bookings: never reminded, or reminded once at least a day ago (?2)
+export const findDueCompletionReminders = async (db: D1Database, now: string, dayAgo: string, limit: number) =>
+  (
+    await db
+      .prepare(
+        `SELECT id, completion_reminder_count FROM bookings WHERE status = 'CONFIRMED' AND scheduled_end <= ?1
+           AND (completion_reminder_count = 0 OR (completion_reminder_count = 1 AND completion_reminded_at <= ?2))
+         ORDER BY scheduled_end LIMIT ?3`,
+      )
+      .bind(now, dayAgo, limit)
+      .all<{ id: string; completion_reminder_count: number }>()
+  ).results;
+
+export const claimCompletionReminder = async (db: D1Database, id: string, count: number, now: string) =>
+  (
+    await db
+      .prepare(
+        `UPDATE bookings SET completion_reminder_count = ?3 + 1, completion_reminded_at = ?1
+         WHERE id = ?2 AND status = 'CONFIRMED' AND completion_reminder_count = ?3`,
+      )
+      .bind(now, id, count)
+      .run()
+  ).meta.changes === 1;
+
 // ?1 from and ?2 to on scheduled_start, ?3 status, ?4 user on either side; NULL means any
 const ADMIN_WHERE = `WHERE (?1 IS NULL OR b.scheduled_start >= ?1) AND (?2 IS NULL OR b.scheduled_start < ?2)
     AND (?3 IS NULL OR b.status = ?3)
@@ -259,7 +293,7 @@ export async function listForAdmin(
            su.first_name || ' ' || su.last_name AS student_name, su.email AS student_email,
            m.user_id AS mentor_user_id,
            mu.first_name || ' ' || mu.last_name AS mentor_name, mu.email AS mentor_email,
-           s.meeting_provider, s.actual_start, s.actual_end,
+           m.meeting_url, s.notes AS session_notes, s.meeting_provider, s.actual_start, s.actual_end,
            (SELECT p.status FROM payments p WHERE p.booking_id = b.id ORDER BY p.created_at DESC LIMIT 1) AS payment_status
          FROM bookings b
          LEFT JOIN users su ON su.id = b.student_id

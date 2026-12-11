@@ -3,7 +3,7 @@ import { authenticate, authenticateOptional, requireRole } from "../../config/au
 import type { AppEnv } from "../../config/env";
 import { pageQuerySchema } from "../../util/pagination";
 import { parse, parseBody } from "../../util/validate";
-import { searchMentorsQuerySchema, upsertMentorSchema } from "../dto/mentor.dto";
+import { meetingLinkSchema, searchMentorsQuerySchema, upsertMentorSchema } from "../dto/mentor.dto";
 import * as service from "../service/mentor.service";
 import { expertiseController } from "./expertise.controller";
 import { slotController } from "./slot.controller";
@@ -19,6 +19,15 @@ mentorController.put("/api/mentors/me", authenticate, requireRole("MENTOR"), asy
   const body = await parseBody(c.req.raw, upsertMentorSchema);
   const { mentor, created } = await service.upsertMyProfile(c.env.DB, c.get("user"), body);
   return c.json(mentor, created ? 201 : 200);
+});
+
+mentorController.get("/api/mentors/me/meeting-link", authenticate, requireRole("MENTOR"), async (c) => {
+  return c.json(await service.getMeetingLink(c.env.DB, c.get("user")));
+});
+
+mentorController.put("/api/mentors/me/meeting-link", authenticate, requireRole("MENTOR"), async (c) => {
+  const body = await parseBody(c.req.raw, meetingLinkSchema);
+  return c.json(await service.updateMeetingLink(c.env.DB, c.get("user"), body));
 });
 
 mentorController.get("/api/mentors", async (c) => {

@@ -14,6 +14,7 @@ import { adminController } from "./analytic/controller/admin.controller";
 import { paymentController } from "./payment/controller/payment.controller";
 import { refundController } from "./payment/controller/refund.controller";
 import { expirePendingBookings } from "./booking/service/booking-expiry.service";
+import { sendCompletionReminders, sendSessionReminders } from "./booking/service/session-reminder.service";
 import { queueSessionReminders } from "./notification/service/booking-email.service";
 import { sendPendingEmails } from "./notification/service/email.service";
 import { errorHandler, notFoundHandler } from "./exception/error-handler";
@@ -57,6 +58,8 @@ export default {
     ctx.waitUntil(expirePendingBookings(env));
     ctx.waitUntil(expirePendingPrograms(env.DB));
     ctx.waitUntil(queueSessionReminders(env.DB));
+    ctx.waitUntil(sendSessionReminders(env.DB));
+    ctx.waitUntil(sendCompletionReminders(env.DB));
     ctx.waitUntil(sendPendingEmails(env));
   },
 } satisfies ExportedHandler<Env>;

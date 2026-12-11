@@ -14,6 +14,7 @@ export type NotificationRow = {
   dedupe_key?: string | null;
   action_path?: string | null;
   last_error?: string | null;
+  booking_id?: string | null;
 };
 
 // a due EMAIL row with its recipient

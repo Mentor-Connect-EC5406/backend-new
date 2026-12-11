@@ -2,9 +2,11 @@ import { recordAudit } from "../../analytic/service/audit.service";
 import { conflict, notFound } from "../../exception/api-error";
 import type { CurrentUser } from "../../config/current-user";
 import type { Env } from "../../config/env";
-import { toSessionResponse, type SessionResponse } from "../dto/booking.dto";
+import { formatSessionTime, studentSession } from "../../notification/service/booking-email.service";
+import { notifyWithEmail } from "../../notification/service/notification.service";
+import { toSessionResponse, type BookingResponse, type CompleteSessionRequest, type SessionResponse } from "../dto/booking.dto";
 import * as repo from "../repository/session.repository";
-import { loadForParty } from "./booking.service";
+import { findDetail, loadForParty, loadWithParty, meetingUrlFor, responseFor, type Party } from "./booking.service";
 
 const EARLY_START_MINUTES = 15;
 
@@ -14,9 +16,15 @@ async function loadSession(db: D1Database, bookingId: string) {
   return session;
 }
 
+// the session with the mentor's current link, under the same rule as the booking
+async function sessionOf(db: D1Database, bookingId: string, viewer: Party): Promise<SessionResponse> {
+  const session = await loadSession(db, bookingId);
+  return toSessionResponse(session, meetingUrlFor(await findDetail(db, bookingId), viewer));
+}
+
 export async function getSession(env: Env, user: CurrentUser, bookingId: string): Promise<SessionResponse> {
-  await loadForParty(env.DB, bookingId, user, ["STUDENT", "MENTOR"]);
-  return toSessionResponse(await loadSession(env.DB, bookingId));
+  const { party } = await loadWithParty(env.DB, bookingId, user, ["STUDENT", "MENTOR"]);
+  return sessionOf(env.DB, bookingId, party);
 }
 
 export async function startSession(env: Env, user: CurrentUser, bookingId: string): Promise<SessionResponse> {
@@ -32,20 +40,36 @@ export async function startSession(env: Env, user: CurrentUser, bookingId: strin
   const result = await repo.start(env.DB, session.id, new Date(now).toISOString());
   if (result.meta.changes !== 1) throw conflict("Session already started");
   await recordAudit(env.DB, { userId: user.id, service: "booking", action: "SESSION_STARTED", entityType: "BOOKING", entityId: bookingId });
-  return toSessionResponse((await repo.findByBooking(env.DB, bookingId))!);
+  return sessionOf(env.DB, bookingId, "MENTOR");
 }
 
-// the student completes the session once its start time has passed; a mentor start is optional
-export async function completeSession(env: Env, user: CurrentUser, bookingId: string): Promise<SessionResponse> {
-  const booking = await loadForParty(env.DB, bookingId, user, ["STUDENT"]);
+// the mentor marks the session done once it has started and writes notes the student sees; then the student can review
+export async function completeSession(
+  env: Env,
+  user: CurrentUser,
+  bookingId: string,
+  req: CompleteSessionRequest,
+): Promise<BookingResponse> {
+  const booking = await loadForParty(env.DB, bookingId, user, ["MENTOR"]);
+  if (booking.status === "COMPLETED") throw conflict("This session is already completed");
   if (booking.status !== "CONFIRMED") throw conflict("Booking is not CONFIRMED");
-  const session = await loadSession(env.DB, bookingId);
-  if (session.status !== "SCHEDULED" && session.status !== "IN_PROGRESS") throw conflict("Session cannot be completed");
   if (Date.now() < Date.parse(booking.scheduled_start)) throw conflict("The session has not started yet");
+  const session = await loadSession(env.DB, bookingId);
 
-  if (!(await repo.complete(env.DB, session.id, bookingId, new Date().toISOString()))) {
-    throw conflict("Session cannot be completed");
+  if (!(await repo.complete(env.DB, session.id, bookingId, req.notes, new Date().toISOString()))) {
+    throw conflict("This session is already completed");
   }
   await recordAudit(env.DB, { userId: user.id, service: "booking", action: "SESSION_COMPLETED", entityType: "BOOKING", entityId: bookingId });
-  return toSessionResponse((await repo.findByBooking(env.DB, bookingId))!);
+
+  const detail = await findDetail(env.DB, bookingId);
+  await notifyWithEmail(env.DB, {
+    userId: booking.student_id,
+    bookingId,
+    type: "SESSION_COMPLETED",
+    title: "Your session is complete",
+    message: `${detail.mentor_name} marked your session on ${formatSessionTime(booking.scheduled_start)} as done.\n\nNotes from your mentor:\n${req.notes}\n\nHow did it go? Leave a review for ${detail.mentor_name}.`,
+    actionPath: studentSession(bookingId),
+    key: `${bookingId}:${booking.student_id}`,
+  });
+  return responseFor(detail, "MENTOR");
 }

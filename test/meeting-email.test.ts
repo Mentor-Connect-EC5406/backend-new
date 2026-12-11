@@ -18,8 +18,9 @@ async function runCron() {
   await waitOnExecutionContext(ctx);
 }
 
-async function booked(confirm: boolean) {
+async function booked(confirm: boolean, meetingUrl: string | null = "https://meet.example.com/room") {
   const { mentor, slotId } = await approvedMentor();
+  if (meetingUrl) await api("PUT", "/api/mentors/me/meeting-link", { token: mentor.token, body: { meetingUrl } });
   const student = await registered("STUDENT");
   const { body: booking } = await api("POST", "/api/bookings", { token: student.token, body: { slotId } });
   if (confirm) expect((await api("POST", `/api/bookings/${booking.id}/accept`, { token: mentor.token })).status).toBe(200);
@@ -45,13 +46,16 @@ describe("meeting emails", () => {
     expect(toMentor).toMatchObject({ action_path: `/mentor/sessions/${res.body.id}` });
   });
 
-  it("includes the new meeting link when a confirmed session is rescheduled", async () => {
-    const { mentor, student, booking } = await booked(true);
+  it("puts the link in both people's confirmed and rescheduled emails", async () => {
+    const { mentor, student, booking } = await booked(true, "https://meet.example.com/mine");
+    expect((await emails(student.id, "BOOKING_CONFIRMED"))[0]!.message).toContain("Meeting link: https://meet.example.com/mine");
+    expect((await emails(mentor.id, "BOOKING_CONFIRMED"))[0]!.message).toContain("Meeting link: https://meet.example.com/mine");
     const newSlot = await slot(mentor, 72 * HOUR);
     const res = await api("POST", `/api/bookings/${booking.id}/reschedule`, { token: mentor.token, body: { slotId: newSlot } });
     expect(res.status).toBe(201);
     const [toStudent] = await emails(student.id, "BOOKING_RESCHEDULED");
-    expect(toStudent!.message).toContain(`Meeting link: https://meet.jit.si/mentorconnect-${res.body.id.slice(0, 8)}`);
+    expect(toStudent!.message).toContain("Meeting link: https://meet.example.com/mine");
+    expect((await emails(mentor.id, "BOOKING_RESCHEDULED"))[0]!.message).toContain("Meeting link: https://meet.example.com/mine");
   });
 
   it("emails both when the student cancels, with the reason", async () => {
@@ -82,16 +86,17 @@ describe("meeting emails", () => {
     await runCron();
     await runCron();
 
-    const [oneHour] = await emails(soon.student.id, "BOOKING_REMINDER_1H");
+    const [oneHour] = await emails(soon.student.id, "SESSION_REMINDER");
     expect(oneHour).toMatchObject({ title: "Your session starts in 1 hour", action_path: `/student/sessions/${soon.booking.id}` });
-    expect(oneHour!.message).toContain("Meeting link:");
-    expect(await emails(soon.mentor.id, "BOOKING_REMINDER_1H")).toHaveLength(1);
+    expect(oneHour!.message).toContain("Meeting link: https://meet.example.com/room");
+    expect(await emails(soon.mentor.id, "SESSION_REMINDER")).toHaveLength(1);
+    expect((await emails(later.student.id, "BOOKING_REMINDER_24H"))[0]!.message).toContain("Meeting link");
     expect(await emails(soon.student.id, "BOOKING_REMINDER_24H")).toHaveLength(0);
 
     expect(await emails(later.student.id, "BOOKING_REMINDER_24H")).toHaveLength(1);
     expect(await emails(later.mentor.id, "BOOKING_REMINDER_24H")).toHaveLength(1);
-    expect(await emails(later.student.id, "BOOKING_REMINDER_1H")).toHaveLength(0);
+    expect(await emails(later.student.id, "SESSION_REMINDER")).toHaveLength(0);
 
-    expect(await emails(pending.student.id, "BOOKING_REMINDER_1H")).toHaveLength(0);
+    expect(await emails(pending.student.id, "SESSION_REMINDER")).toHaveLength(0);
   });
 });

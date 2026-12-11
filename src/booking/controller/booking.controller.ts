@@ -7,6 +7,7 @@ import { parse, parseBody } from "../../util/validate";
 import {
   adminListBookingsQuerySchema,
   cancelBookingSchema,
+  completeSessionSchema,
   createBookingSchema,
   createReviewSchema,
   listBookingsQuerySchema,
@@ -100,7 +101,8 @@ bookingController.post("/api/bookings/:id/session/start", authenticate, async (c
 });
 
 bookingController.post("/api/bookings/:id/session/complete", authenticate, async (c) => {
-  return c.json(await sessions.completeSession(c.env, c.get("user"), c.req.param("id")), 200);
+  const body = await parseBody(c.req.raw, completeSessionSchema);
+  return c.json(await sessions.completeSession(c.env, c.get("user"), c.req.param("id"), body), 200);
 });
 
 bookingController.post("/api/bookings/:id/review", authenticate, async (c) => {

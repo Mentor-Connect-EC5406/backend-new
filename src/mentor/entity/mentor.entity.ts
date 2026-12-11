@@ -16,6 +16,9 @@ export type MentorRow = {
   verification_status: VerificationStatus;
   skills: string;
   profile_extras: string;
+  // private: never in the public or own profile response
+  meeting_url: string | null;
+  meeting_url_updated_at: string | null;
   created_at: string;
   updated_at: string;
 };

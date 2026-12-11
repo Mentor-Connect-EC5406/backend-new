@@ -36,6 +36,9 @@ export type NewNotification = {
   type: string;
   title: string;
   message: string;
+  // a second notification with the same key is not created
+  dedupeKey?: string;
+  bookingId?: string;
 };
 
 export type NotificationResponse = {
@@ -43,6 +46,7 @@ export type NotificationResponse = {
   type: string;
   title: string;
   message: string;
+  bookingId: string | null;
   channel: string;
   status: string;
   createdAt: string;

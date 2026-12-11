@@ -1,10 +1,13 @@
 import type { CurrentUser } from "../../config/current-user";
 import { notFound } from "../../exception/api-error";
+import { notifyMeetingLinkChanged } from "../../notification/service/meeting-link.service";
 import { offsetOf, type Page, type PageQuery, toPage } from "../../util/pagination";
 import { EMPTY_PROFILE_EXTRAS, profileExtrasSchema, type ProfileExtras } from "../../util/profile-extras";
 import { nowIso } from "../../util/time";
 import { newId } from "../../util/uuid";
 import type {
+  MeetingLinkRequest,
+  MeetingLinkResponse,
   MentorResponse,
   MentorSummary,
   SearchMentorsQuery,
@@ -87,6 +90,22 @@ export async function upsertMyProfile(
   else await repo.insert(db, newId(), me.id, req, extras, now);
   const mentor = await getMyProfile(db, me);
   return { mentor, created: !existing };
+}
+
+const toMeetingLink = (r: MentorRow): MeetingLinkResponse => ({ meetingUrl: r.meeting_url, updatedAt: r.meeting_url_updated_at });
+
+export async function getMeetingLink(db: D1Database, me: CurrentUser): Promise<MeetingLinkResponse> {
+  return toMeetingLink(await requireMentor(db, me.id));
+}
+
+// students with a confirmed session that has not ended are told about a new link; clearing it tells nobody
+export async function updateMeetingLink(db: D1Database, me: CurrentUser, req: MeetingLinkRequest): Promise<MeetingLinkResponse> {
+  const mentor = await requireMentor(db, me.id);
+  if (mentor.meeting_url === req.meetingUrl) return toMeetingLink(mentor);
+  const now = nowIso();
+  await repo.updateMeetingLink(db, mentor.id, req.meetingUrl, now);
+  if (req.meetingUrl) await notifyMeetingLinkChanged(db, mentor.id, req.meetingUrl, mentor.meeting_url !== null, now);
+  return { meetingUrl: req.meetingUrl, updatedAt: now };
 }
 
 async function summariesOf(db: D1Database, rows: MentorWithUserRow[]): Promise<MentorSummary[]> {

@@ -3,12 +3,13 @@ import type { EmailOutboxRow, NotificationRow } from "../entity/notification.ent
 export const insertNotification = (db: D1Database, n: NotificationRow) =>
   db
     .prepare(
-      `INSERT INTO notifications (id, user_id, type, title, message, channel, status, retry_count, scheduled_at, sent_at, read_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO notifications (id, user_id, type, title, message, channel, status, retry_count, scheduled_at, sent_at, read_at, created_at, dedupe_key, booking_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING`,
     )
     .bind(
       n.id, n.user_id, n.type, n.title, n.message, n.channel, n.status,
-      n.retry_count, n.scheduled_at, n.sent_at, n.read_at, n.created_at,
+      n.retry_count, n.scheduled_at, n.sent_at, n.read_at, n.created_at, n.dedupe_key ?? null, n.booking_id ?? null,
     )
     .run();
 
@@ -123,22 +124,29 @@ export type BookingEmailRow = {
   student_name: string;
   mentor_user_id: string;
   mentor_name: string;
+  // the mentor's current link
   meeting_url: string | null;
+  // 1 when CONFIRMED, the latest payment (if any) PAID and the session not over
+  link_open: number;
 };
 
-// a booking with both parties and its meeting link, for booking emails
+// CONFIRMED, latest payment (if any) PAID, session not finished or cancelled
+const LINK_OPEN = `b.status = 'CONFIRMED'
+  AND COALESCE((SELECT p.status FROM payments p WHERE p.booking_id = b.id ORDER BY p.created_at DESC LIMIT 1), 'PAID') = 'PAID'
+  AND EXISTS (SELECT 1 FROM mentoring_sessions s WHERE s.booking_id = b.id AND s.status IN ('SCHEDULED', 'IN_PROGRESS'))`;
+
+// a booking with both parties and the mentor's meeting link, for booking emails
 export const findBookingForEmail = (db: D1Database, bookingId: string) =>
   db
     .prepare(
       `SELECT b.id, b.status, b.scheduled_start, b.topic, b.cancellation_reason, b.student_id,
          su.first_name || ' ' || su.last_name AS student_name,
          m.user_id AS mentor_user_id, mu.first_name || ' ' || mu.last_name AS mentor_name,
-         s.meeting_url
+         m.meeting_url, (${LINK_OPEN}) AS link_open
        FROM bookings b
        JOIN users su ON su.id = b.student_id
        JOIN mentors m ON m.id = b.mentor_id
        JOIN users mu ON mu.id = m.user_id
-       LEFT JOIN mentoring_sessions s ON s.booking_id = b.id
        WHERE b.id = ?`,
     )
     .bind(bookingId)
@@ -156,6 +164,29 @@ export async function findBookingsToRemind(db: D1Database, type: string, from: s
     .bind(type, from, to, limit)
     .all<{ id: string }>();
   return results.map((r) => r.id);
+}
+
+export type OpenBookingRow = {
+  id: string;
+  scheduled_start: string;
+  student_id: string;
+  mentor_name: string;
+};
+
+// the mentor's bookings whose student can see the link now and that have not ended
+export async function findOpenBookingsOfMentor(db: D1Database, mentorId: string, now: string, limit: number) {
+  const { results } = await db
+    .prepare(
+      `SELECT b.id, b.scheduled_start, b.student_id, mu.first_name || ' ' || mu.last_name AS mentor_name
+       FROM bookings b
+       JOIN mentors m ON m.id = b.mentor_id
+       JOIN users mu ON mu.id = m.user_id
+       WHERE b.mentor_id = ?1 AND b.scheduled_end > ?2 AND ${LINK_OPEN}
+       ORDER BY b.scheduled_start LIMIT ?3`,
+    )
+    .bind(mentorId, now, limit)
+    .all<OpenBookingRow>();
+  return results;
 }
 
 export type PaymentEmailRow = {

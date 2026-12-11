@@ -40,21 +40,24 @@ describe("paid booking", () => {
     expect((await notes(mentor.token)).some((n) => n.type === "BOOKING_CREATED")).toBe(false);
   });
 
-  it("is confirmed with a meeting link for both sides once PayHere reports it paid", async () => {
+  it("is confirmed once PayHere reports it paid; then both get the mentor's link", async () => {
     const { mentor, student, checkout: c } = await checkout();
+    const url = "https://zoom.us/j/123456789";
+    await api("PUT", "/api/mentors/me/meeting-link", { token: mentor.token, body: { meetingUrl: url } });
+    expect((await api("GET", `/api/bookings/${c.bookingId}`, { token: mentor.token })).body.meetingUrl).toBeNull();
     expect((await notify(c.fields.order_id, c.fields.amount, "2")).status).toBe(200);
 
     const forStudent = await api("GET", `/api/bookings/${c.bookingId}`, { token: student.token });
     const forMentor = await api("GET", `/api/bookings/${c.bookingId}`, { token: mentor.token });
     expect(forStudent.body.status).toBe("CONFIRMED");
-    expect(forStudent.body.meetingUrl).toMatch(/^https:\/\/meet\.jit\.si\/mentorconnect-/);
-    expect(forMentor.body.meetingUrl).toBe(forStudent.body.meetingUrl);
+    expect(forStudent.body.meetingUrl).toBe(url);
+    expect(forMentor.body.meetingUrl).toBe(url);
     expect((await api("GET", `/api/bookings/${c.bookingId}/payment`, { token: student.token })).body.status).toBe("PAID");
     expect((await notes(mentor.token)).map((n) => n.title)).toContain("Paid session confirmed");
 
     // a repeated notification changes nothing
     expect((await notify(c.fields.order_id, c.fields.amount, "2")).status).toBe(200);
-    expect((await api("GET", `/api/bookings/${c.bookingId}`, { token: student.token })).body.meetingUrl).toBe(forStudent.body.meetingUrl);
+    expect((await api("GET", `/api/bookings/${c.bookingId}`, { token: mentor.token })).body.meetingUrl).toBe(url);
   });
 
   it("stays pending when the payment fails or the signature is wrong", async () => {

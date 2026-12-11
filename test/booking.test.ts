@@ -58,13 +58,14 @@ describe("create booking", () => {
 });
 
 describe("booking details", () => {
-  it("shows names, the meeting link only while open, and the review flag", async () => {
+  it("shows names, the mentor's meeting link only while open, and the review flag", async () => {
     const { booking, student, mentor } = await book();
     expect(booking).toMatchObject({ mentorName: "Mentor User", studentName: "Test User", meetingUrl: null, reviewed: false });
 
+    await api("PUT", "/api/mentors/me/meeting-link", { token: mentor.token, body: { meetingUrl: "https://meet.example.com/abc" } });
     await api("POST", `/api/bookings/${booking.id}/accept`, { token: mentor.token });
     const open = await api("GET", `/api/bookings/${booking.id}`, { token: mentor.token });
-    expect(open.body.meetingUrl).toContain(booking.id.slice(0, 8));
+    expect(open.body.meetingUrl).toBe("https://meet.example.com/abc");
     const list = await api("GET", "/api/bookings", { token: mentor.token });
     expect(list.body.content[0]).toMatchObject({ id: booking.id, studentName: "Test User", mentorName: "Mentor User" });
 
@@ -120,8 +121,7 @@ describe("accept, decline and cancel", () => {
     expect(await slotStatus(slotId)).toBe("BOOKED");
 
     const session = await api("GET", `/api/bookings/${booking.id}/session`, { token: mentor.token });
-    expect(session.body).toMatchObject({ status: "SCHEDULED", meetingProvider: "JITSI" });
-    expect(session.body.meetingUrl).toContain(booking.id.slice(0, 8));
+    expect(session.body).toMatchObject({ status: "SCHEDULED", meetingProvider: null, meetingUrl: null });
   });
 
   it("declines a request, frees the slot and notifies the student", async () => {
@@ -202,7 +202,6 @@ describe("reschedule by the mentor", () => {
     expect((await api("GET", `/api/bookings/${booking.id}/session`, { token: student.token })).body.status).toBe("CANCELLED");
     const session = await api("GET", `/api/bookings/${res.body.id}/session`, { token: mentor.token });
     expect(session.body).toMatchObject({ status: "SCHEDULED" });
-    expect(session.body.meetingUrl).toContain(res.body.id.slice(0, 8));
 
     const notes = await api("GET", "/api/notifications", { token: mentor.token });
     expect(notes.body.content.some((n: { type: string }) => n.type === "BOOKING_RESCHEDULED")).toBe(true);
@@ -363,6 +362,8 @@ describe("slot change requests", () => {
   });
 });
 
+const NOTES = { notes: "Worked through the CV, next: mock interview" };
+
 describe("session and review", () => {
   it("runs the session in its window and updates the mentor rating after the review", async () => {
     const { mentor, mentorId } = await approvedMentor();
@@ -373,15 +374,15 @@ describe("session and review", () => {
     expect((await api("POST", `/api/bookings/${booking.id}/session/start`, { token: mentor.token })).status).toBe(409);
     expect((await api("POST", `/api/bookings/${booking.id}/review`, { token: student.token, body: { rating: 5, comment: "Very helpful session, thank you" } })).status).toBe(409);
     await api("POST", `/api/bookings/${booking.id}/accept`, { token: mentor.token });
-    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: student.token })).status).toBe(409);
-    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: mentor.token })).status).toBe(403);
+    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: mentor.token, body: NOTES })).status).toBe(409);
+    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: student.token, body: NOTES })).status).toBe(403);
     expect((await api("POST", `/api/bookings/${booking.id}/session/start`, { token: student.token })).status).toBe(403);
 
     const started = await api("POST", `/api/bookings/${booking.id}/session/start`, { token: mentor.token });
     expect(started.body.status).toBe("IN_PROGRESS");
     expect((await api("POST", `/api/bookings/${booking.id}/session/start`, { token: mentor.token })).status).toBe(409);
     await env.DB.prepare("UPDATE bookings SET scheduled_start = ? WHERE id = ?").bind(new Date(Date.now() - 60_000).toISOString(), booking.id).run();
-    const done = await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: student.token });
+    const done = await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: mentor.token, body: NOTES });
     expect(done.body.status).toBe("COMPLETED");
     expect((await api("GET", `/api/bookings/${booking.id}`, { token: student.token })).body.status).toBe("COMPLETED");
 
@@ -408,19 +409,45 @@ describe("session and review", () => {
     expect((await api("GET", `/api/mentors/${crypto.randomUUID()}/reviews`)).status).toBe(404);
   });
 
-  it("lets the student complete without a mentor start, once", async () => {
+  it("lets only the mentor mark it done with notes, after the start, once; the student is told and can review", async () => {
     const { booking, student, mentor } = await book();
-    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: student.token })).status).toBe(409);
+    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: mentor.token, body: NOTES })).status).toBe(409);
     await api("POST", `/api/bookings/${booking.id}/accept`, { token: mentor.token });
+
+    const early = await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: mentor.token, body: NOTES });
+    expect(early.status).toBe(409);
+    expect(early.body.message).toBe("The session has not started yet");
     await env.DB.prepare("UPDATE bookings SET scheduled_start = ? WHERE id = ?").bind(new Date(Date.now() - 60_000).toISOString(), booking.id).run();
 
-    const stranger = await registered("STUDENT");
-    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: stranger.token })).status).toBe(403);
-    const done = await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: student.token });
+    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: student.token, body: NOTES })).status).toBe(403);
+    const stranger = await registered("MENTOR");
+    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: stranger.token, body: NOTES })).status).toBe(403);
+    for (const body of [{}, { notes: "   " }, { notes: "a".repeat(2001) }]) {
+      const res = await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: mentor.token, body });
+      expect(res.status).toBe(400);
+      expect(res.body.fieldErrors[0].field).toBe("notes");
+    }
+
+    const done = await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: mentor.token, body: { notes: "  Worked through the CV  " } });
     expect(done.status).toBe(200);
-    expect(done.body.status).toBe("COMPLETED");
-    expect(done.body.actualStart).not.toBeNull();
-    expect((await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: student.token })).status).toBe(409);
+    expect(done.body).toMatchObject({ id: booking.id, status: "COMPLETED", sessionNotes: "Worked through the CV", meetingUrl: null });
+    expect((await api("GET", `/api/bookings/${booking.id}`, { token: student.token })).body.sessionNotes).toBe("Worked through the CV");
+    expect((await api("GET", `/api/bookings/${booking.id}/session`, { token: student.token })).body.actualStart).not.toBeNull();
+    const stored = await env.DB.prepare("SELECT completed_at FROM bookings WHERE id = ?").bind(booking.id).first<{ completed_at: string }>();
+    expect(stored!.completed_at).not.toBeNull();
+
+    const again = await api("POST", `/api/bookings/${booking.id}/session/complete`, { token: mentor.token, body: NOTES });
+    expect(again.status).toBe(409);
+    expect(again.body.message).toBe("This session is already completed");
+
+    const bell = await api("GET", "/api/notifications", { token: student.token });
+    const completed = bell.body.content.find((n: { type: string }) => n.type === "SESSION_COMPLETED");
+    expect(completed).toMatchObject({ bookingId: booking.id });
+    expect(completed.message).toContain("Worked through the CV");
+    const email = await env.DB.prepare("SELECT 1 FROM notifications WHERE user_id = ? AND type = 'SESSION_COMPLETED' AND channel = 'EMAIL'").bind(student.id).first();
+    expect(email).not.toBeNull();
+    const review = await api("POST", `/api/bookings/${booking.id}/review`, { token: student.token, body: { rating: 5, comment: "Very helpful session, thank you" } });
+    expect(review.status).toBe(201);
   });
 
   it("refuses to start a session that is too early", async () => {
@@ -447,5 +474,62 @@ describe("expiry cron", () => {
     expect(await slotStatus(slotId)).toBe("AVAILABLE");
     const notes = await api("GET", "/api/notifications", { token: student.token });
     expect(notes.body.content.some((n: { title: string }) => n.title === "Booking expired")).toBe(true);
+  });
+});
+
+describe("completion reminder cron", () => {
+  const runCron = async () => {
+    const ctx = createExecutionContext();
+    await worker.scheduled(createScheduledController({ cron: "* * * * *" }), env, ctx);
+    await waitOnExecutionContext(ctx);
+  };
+  const reminders = async (userId: string) =>
+    (
+      await env.DB.prepare("SELECT message FROM notifications WHERE user_id = ? AND type = 'SESSION_COMPLETION_REMINDER' AND channel = 'IN_APP'")
+        .bind(userId)
+        .all<{ message: string }>()
+    ).results;
+  const endedAgo = (id: string, ms: number) =>
+    env.DB.prepare("UPDATE bookings SET scheduled_start = ?, scheduled_end = ? WHERE id = ?")
+      .bind(new Date(Date.now() - ms - 3600_000).toISOString(), new Date(Date.now() - ms).toISOString(), id)
+      .run();
+
+  it("asks the mentor at the end, again after 24 hours, never a third time", async () => {
+    const { booking, mentor } = await book();
+    await api("POST", `/api/bookings/${booking.id}/accept`, { token: mentor.token });
+    await runCron();
+    expect(await reminders(mentor.id)).toHaveLength(0);
+
+    await endedAgo(booking.id, 60_000);
+    await runCron();
+    await runCron();
+    const first = await reminders(mentor.id);
+    expect(first).toHaveLength(1);
+    expect(first[0]!.message).toContain("Mark it as done and add notes");
+
+    const dayAgo = new Date(Date.now() - 25 * 3600_000).toISOString();
+    await env.DB.prepare("UPDATE bookings SET completion_reminded_at = ? WHERE id = ?").bind(dayAgo, booking.id).run();
+    await runCron();
+    expect(await reminders(mentor.id)).toHaveLength(2);
+
+    await env.DB.prepare("UPDATE bookings SET completion_reminded_at = ? WHERE id = ?").bind(dayAgo, booking.id).run();
+    await runCron();
+    expect(await reminders(mentor.id)).toHaveLength(2);
+  });
+
+  it("never asks about a completed or cancelled session", async () => {
+    const done = await book();
+    await api("POST", `/api/bookings/${done.booking.id}/accept`, { token: done.mentor.token });
+    await endedAgo(done.booking.id, 60_000);
+    expect((await api("POST", `/api/bookings/${done.booking.id}/session/complete`, { token: done.mentor.token, body: NOTES })).status).toBe(200);
+
+    const cancelled = await book();
+    await api("POST", `/api/bookings/${cancelled.booking.id}/accept`, { token: cancelled.mentor.token });
+    await api("POST", `/api/bookings/${cancelled.booking.id}/cancel`, { token: cancelled.student.token });
+    await endedAgo(cancelled.booking.id, 60_000);
+
+    await runCron();
+    expect(await reminders(done.mentor.id)).toHaveLength(0);
+    expect(await reminders(cancelled.mentor.id)).toHaveLength(0);
   });
 });

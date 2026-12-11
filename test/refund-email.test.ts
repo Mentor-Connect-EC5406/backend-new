@@ -37,7 +37,7 @@ describe("refund emails", () => {
     const { student, bookingId } = await paid();
     const [confirmed] = await emails(student.id, "BOOKING_CONFIRMED");
     expect(confirmed).toMatchObject({ title: "Your session is confirmed", action_path: `/student/sessions/${bookingId}` });
-    expect(confirmed!.message).toContain("Meeting link: https://meet.jit.si/mentorconnect-");
+    expect(confirmed!.message).not.toContain("Meeting link");
   });
 
   it("acknowledges the request to the student and asks every active admin to review", async () => {

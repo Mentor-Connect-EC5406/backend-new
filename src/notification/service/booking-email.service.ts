@@ -1,22 +1,17 @@
 import * as repo from "../repository/notification.repository";
 import { type NewEmail, queueEmail } from "./email.service";
 
-export type BookingEmailEvent =
-  | "REQUESTED"
-  | "CONFIRMED"
-  | "DECLINED"
-  | "EXPIRED"
-  | "RESCHEDULED"
-  | "CANCELLED"
-  | "REMINDER_24H"
-  | "REMINDER_1H";
+export type BookingEmailEvent = "REQUESTED" | "CONFIRMED" | "DECLINED" | "EXPIRED" | "RESCHEDULED" | "CANCELLED" | "REMINDER_24H";
+
+export const LINK_TO_FOLLOW = "Your mentor has not added the meeting link yet. We will send it to you as soon as they do.";
+export const ADD_YOUR_LINK = "You have not added your meeting link yet. Add it on your profile so your student can join.";
 
 // RESCHEDULED needs the old start time, CANCELLED who cancelled, CONFIRMED whether a payment confirmed it
 export type BookingEmailExtra = { previousStart?: string; cancelledBy?: "STUDENT" | "MENTOR"; confirmedBy?: "MENTOR" | "PAYMENT" };
 
 // frontend session pages use the booking id, as in web-UI src/app/paths.ts
-const studentSession = (id: string) => `/student/sessions/${id}`;
-const mentorSession = (id: string) => `/mentor/sessions/${id}`;
+export const studentSession = (id: string) => `/student/sessions/${id}`;
+export const mentorSession = (id: string) => `/mentor/sessions/${id}`;
 
 // "Mon, 30 Nov 2026, 3:30 PM (Sri Lanka time)"
 export const formatSessionTime = (iso: string) =>
@@ -34,7 +29,10 @@ export const formatSessionTime = (iso: string) =>
 function emailsFor(event: BookingEmailEvent, b: repo.BookingEmailRow, extra: BookingEmailExtra): NewEmail[] {
   const when = formatSessionTime(b.scheduled_start);
   const topic = b.topic ? `\nTopic: ${b.topic}` : "";
+  // the mentor's own link, both people get it once the booking is confirmed (and paid)
   const link = b.meeting_url ? `\nMeeting link: ${b.meeting_url}` : "";
+  const studentLink = b.meeting_url ? (b.link_open === 1 ? link : "") : `\n\n${LINK_TO_FOLLOW}`;
+  const mentorLink = b.meeting_url ? link : `\n\n${ADD_YOUR_LINK}`;
   const toStudent = (type: string, subject: string, message: string): NewEmail => ({
     userId: b.student_id,
     type,
@@ -61,8 +59,8 @@ function emailsFor(event: BookingEmailEvent, b: repo.BookingEmailRow, extra: Boo
     case "CONFIRMED": {
       const paid = extra.confirmedBy === "PAYMENT";
       return [
-        toStudent("BOOKING_CONFIRMED", "Your session is confirmed", `${paid ? `Your payment was received and your session with ${b.mentor_name} is confirmed.` : `${b.mentor_name} accepted your booking.`}\n\nDate: ${when}${topic}${link}\n\nJoin the meeting at the session time.`),
-        toMentor("BOOKING_CONFIRMED", "Session confirmed", `${paid ? `${b.student_name} paid for a session with you, so it is confirmed. No action is needed.` : `You confirmed a session with ${b.student_name}.`}\n\nDate: ${when}${topic}${link}`),
+        toStudent("BOOKING_CONFIRMED", "Your session is confirmed", `${paid ? `Your payment was received and your session with ${b.mentor_name} is confirmed.` : `${b.mentor_name} accepted your booking.`}\n\nDate: ${when}${topic}${studentLink}`),
+        toMentor("BOOKING_CONFIRMED", "Session confirmed", `${paid ? `${b.student_name} paid for a session with you, so it is confirmed.` : `You confirmed a session with ${b.student_name}.`}\n\nDate: ${when}${topic}${mentorLink}`),
       ];
     }
     case "DECLINED": {
@@ -79,8 +77,8 @@ function emailsFor(event: BookingEmailEvent, b: repo.BookingEmailRow, extra: Boo
       const from = extra.previousStart ? `\nPrevious date: ${formatSessionTime(extra.previousStart)}` : "";
       const pending = b.status === "PENDING";
       return [
-        toStudent("BOOKING_RESCHEDULED", "Your session was rescheduled", `Your session with ${b.mentor_name} was moved.\n\nNew date: ${when}${from}${pending ? "" : link}${pending ? "\n\nThe mentor still needs to accept the request." : ""}`),
-        toMentor("BOOKING_RESCHEDULED", "A session was rescheduled", `${b.student_name} moved their session with you.\n\nNew date: ${when}${from}${pending ? "" : link}${pending ? "\n\nPlease accept or decline the new time." : ""}`),
+        toStudent("BOOKING_RESCHEDULED", "Your session was rescheduled", `Your session with ${b.mentor_name} was moved.\n\nNew date: ${when}${from}${pending ? "\n\nThe mentor still needs to accept the request." : studentLink}`),
+        toMentor("BOOKING_RESCHEDULED", "A session was rescheduled", `Your session with ${b.student_name} was moved.\n\nNew date: ${when}${from}${pending ? "\n\nPlease accept or decline the new time." : mentorLink}`),
       ];
     }
     case "CANCELLED": {
@@ -91,14 +89,12 @@ function emailsFor(event: BookingEmailEvent, b: repo.BookingEmailRow, extra: Boo
         toMentor("BOOKING_CANCELLED", "A session was cancelled", `The session with ${b.student_name} was cancelled by ${by}.\n\nDate: ${when}${reason}`),
       ];
     }
-    case "REMINDER_24H":
-    case "REMINDER_1H": {
+    case "REMINDER_24H": {
       // the 24 hour window also catches sessions confirmed only a few hours ahead, so no "tomorrow"
-      const soon = event === "REMINDER_1H" ? "in about 1 hour" : "within the next 24 hours";
-      const subject = event === "REMINDER_1H" ? "Your session starts in 1 hour" : "Reminder: your session is coming up";
+      const subject = "Reminder: your session is coming up";
       return [
-        toStudent(`BOOKING_${event}`, subject, `Your session with ${b.mentor_name} starts ${soon}.\n\nDate: ${when}${topic}${link}`),
-        toMentor(`BOOKING_${event}`, subject, `Your session with ${b.student_name} starts ${soon}.\n\nDate: ${when}${topic}${link}`),
+        toStudent("BOOKING_REMINDER_24H", subject, `Your session with ${b.mentor_name} starts within the next 24 hours.\n\nDate: ${when}${topic}${studentLink}`),
+        toMentor("BOOKING_REMINDER_24H", subject, `Your session with ${b.student_name} starts within the next 24 hours.\n\nDate: ${when}${topic}${mentorLink}`),
       ];
     }
   }
@@ -118,20 +114,15 @@ export async function bookingEmail(db: D1Database, event: BookingEmailEvent, boo
 const REMINDER_BATCH = 50;
 const HOUR_MS = 3600_000;
 
-// cron: 24 hour reminder for sessions starting in 1 to 24 hours, 1 hour reminder inside the last hour
+// cron: email reminder for sessions starting in 1 to 24 hours; the 1 hour reminder is the booking module's
 export async function queueSessionReminders(db: D1Database): Promise<void> {
   const now = Date.now();
   const at = (ms: number) => new Date(now + ms).toISOString();
-  const windows: [BookingEmailEvent, string, string][] = [
-    ["REMINDER_1H", at(0), at(HOUR_MS)],
-    ["REMINDER_24H", at(HOUR_MS), at(24 * HOUR_MS)],
-  ];
-  for (const [event, from, to] of windows) {
-    try {
-      const ids = await repo.findBookingsToRemind(db, `BOOKING_${event}`, from, to, REMINDER_BATCH);
-      for (const id of ids) await bookingEmail(db, event, id);
-    } catch (err) {
-      console.error(`session reminders ${event} not queued: ${String(err)}`);
+  try {
+    for (const id of await repo.findBookingsToRemind(db, "BOOKING_REMINDER_24H", at(HOUR_MS), at(24 * HOUR_MS), REMINDER_BATCH)) {
+      await bookingEmail(db, "REMINDER_24H", id);
     }
+  } catch (err) {
+    console.error(`24 hour session reminders not queued: ${String(err)}`);
   }
 }

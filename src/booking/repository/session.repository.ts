@@ -12,18 +12,18 @@ export const start = (db: D1Database, sessionId: string, now: string) =>
     .bind(now, sessionId)
     .run();
 
-// session COMPLETED and booking COMPLETED together
-export async function complete(db: D1Database, sessionId: string, bookingId: string, now: string) {
+// session COMPLETED with the mentor's notes and booking COMPLETED together
+export async function complete(db: D1Database, sessionId: string, bookingId: string, notes: string, now: string) {
   const [update] = await db.batch([
     db
       .prepare(
-        `UPDATE mentoring_sessions SET status = 'COMPLETED', actual_start = COALESCE(actual_start, ?1), actual_end = ?1, updated_at = ?1
+        `UPDATE mentoring_sessions SET status = 'COMPLETED', notes = ?3, actual_start = COALESCE(actual_start, ?1), actual_end = ?1, updated_at = ?1
          WHERE id = ?2 AND status IN ('SCHEDULED', 'IN_PROGRESS')`,
       )
-      .bind(now, sessionId),
+      .bind(now, sessionId, notes),
     db
       .prepare(
-        `UPDATE bookings SET status = 'COMPLETED', updated_at = ?1
+        `UPDATE bookings SET status = 'COMPLETED', completed_at = ?1, updated_at = ?1
          WHERE id = ?2 AND status = 'CONFIRMED' AND (SELECT status FROM mentoring_sessions WHERE id = ?3) = 'COMPLETED'`,
       )
       .bind(now, bookingId, sessionId),

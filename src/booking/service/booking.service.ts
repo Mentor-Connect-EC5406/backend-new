@@ -1,6 +1,10 @@
 import { recordAudit } from "../../analytic/service/audit.service";
 import { ApiError, conflict, forbidden, notFound } from "../../exception/api-error";
-import { bookingEmail } from "../../notification/service/booking-email.service";
+import {
+  ADD_YOUR_LINK,
+  bookingEmail,
+  LINK_TO_FOLLOW,
+} from "../../notification/service/booking-email.service";
 import { createNotification } from "../../notification/service/notification.service";
 import { offsetOf, toPage, type Page } from "../../util/pagination";
 import { toUtcBounds } from "../../util/date-range";
@@ -19,11 +23,10 @@ import {
   type ListBookingsQuery,
   type RescheduleBookingRequest,
 } from "../dto/booking.dto";
-import type { BookingRow } from "../entity/booking.entity";
+import type { BookingDetailRow, BookingRow } from "../entity/booking.entity";
 import * as repo from "../repository/booking.repository";
 import * as requests from "../repository/reschedule-request.repository";
 import * as paymentRepo from "../../payment/repository/payment.repository";
-import { createMeeting } from "./meeting.service";
 
 const RESPONSE_HOURS = 24;
 const CHANGE_LIMIT_HOURS = 12;
@@ -32,38 +35,32 @@ const CHANGE_LIMIT_HOURS = 12;
 const responseDeadline = (now: string, slotStart: string) =>
   new Date(Math.min(Date.parse(now) + RESPONSE_HOURS * 3600000, Date.parse(slotStart))).toISOString();
 
-async function meetingFor(env: Env, b: BookingRow) {
-  return createMeeting(env, {
-    bookingId: b.id,
-    title: b.topic ? `MentorConnect: ${b.topic}` : "MentorConnect mentoring session",
-    start: b.scheduled_start,
-    end: b.scheduled_end,
-    attendeeEmails: await repo.findParticipantEmails(env.DB, b),
-  });
-}
-
 export type ConfirmedBy = "MENTOR" | "PAYMENT";
 
-// the one place a booking becomes CONFIRMED: meeting link, slot BOOKED, both sides notified; false if it was not PENDING
+// the one place a booking becomes CONFIRMED: slot BOOKED, session created, both sides notified; false if it was not PENDING
 export async function confirmBooking(env: Env, booking: BookingRow, by: ConfirmedBy): Promise<boolean> {
-  const changed = await repo.confirm(env.DB, booking, newId(), await meetingFor(env, booking), nowIso());
+  const changed = await repo.confirm(env.DB, booking, newId(), nowIso());
   if (!changed) return false;
   const when = formatUtc(booking.scheduled_start);
   const paid = by === "PAYMENT";
-  const message = paid ? `Payment verified. Your session on ${when} is confirmed` : `Your session on ${when} is confirmed`;
+  const message = paid ? `Payment verified. Your session on ${when} is confirmed.` : `Your session on ${when} is confirmed.`;
+  const detail = await findDetail(env.DB, booking.id);
+  const studentUrl = meetingUrlFor(detail, "STUDENT");
   await createNotification(env.DB, {
     userId: booking.student_id,
+    bookingId: booking.id,
     type: "BOOKING_CONFIRMED",
     title: paid ? "Payment & booking confirmed" : "Booking confirmed",
-    message,
+    message: `${message}\n\n${studentUrl ? `Meeting link: ${studentUrl}` : LINK_TO_FOLLOW}`,
   });
   const mentorUser = await mentorUserId(env.DB, booking.mentor_id);
   if (mentorUser) {
     await createNotification(env.DB, {
       userId: mentorUser,
+      bookingId: booking.id,
       type: "BOOKING_CONFIRMED",
       title: paid ? "Paid session confirmed" : "New session booked",
-      message,
+      message: `${message}\n\n${detail.mentor_meeting_url ? `Meeting link: ${detail.mentor_meeting_url}` : ADD_YOUR_LINK}`,
     });
   }
   await bookingEmail(env.DB, "CONFIRMED", booking.id, { confirmedBy: by });
@@ -90,15 +87,34 @@ export async function partyOf(db: D1Database, b: BookingRow, user: CurrentUser):
 }
 
 // 404 when missing, 403 when the caller's party is not allowed
-export async function loadForParty(db: D1Database, id: string, user: CurrentUser, allowed: Party[]) {
+export async function loadWithParty(db: D1Database, id: string, user: CurrentUser, allowed: Party[]) {
   const booking = await repo.findById(db, id);
   if (!booking) throw notFound("Booking not found");
   const party = await partyOf(db, booking, user);
   if (!allowed.includes(party)) throw forbidden("Not allowed for this booking");
-  return booking;
+  return { booking, party };
 }
 
-const detailOf = async (db: D1Database, id: string) => toBookingResponse((await repo.findDetail(db, id))!);
+export const loadForParty = async (db: D1Database, id: string, user: CurrentUser, allowed: Party[]) =>
+  (await loadWithParty(db, id, user, allowed)).booking;
+
+const isParticipant = (viewer: Party) => viewer === "STUDENT" || viewer === "MENTOR";
+
+// the mentor's current link, for the booking's student and mentor only: CONFIRMED, payment (if any) PAID, session not over
+export function meetingUrlFor(r: BookingDetailRow, viewer: Party, now = Date.now()): string | null {
+  if (!isParticipant(viewer) || !r.mentor_meeting_url || r.status !== "CONFIRMED") return null;
+  if (r.payment_status !== null && r.payment_status !== "PAID") return null;
+  if (r.session_status !== "SCHEDULED" && r.session_status !== "IN_PROGRESS") return null;
+  if (now >= Date.parse(r.scheduled_end)) return null;
+  return r.mentor_meeting_url;
+}
+
+export const findDetail = async (db: D1Database, id: string) => (await repo.findDetail(db, id))!;
+
+export const responseFor = (row: BookingDetailRow, viewer: Party) =>
+  toBookingResponse(row, meetingUrlFor(row, viewer), isParticipant(viewer));
+
+export const detailOf = async (db: D1Database, id: string, viewer: Party) => responseFor(await findDetail(db, id), viewer);
 
 async function mentorUserId(db: D1Database, mentorId: string) {
   return (await repo.findMentor(db, mentorId))?.user_id ?? null;
@@ -159,49 +175,53 @@ export async function createBooking(
   if (awaitingPayment) {
     await createNotification(env.DB, {
       userId: user.id,
+      bookingId: row.id,
       type: "BOOKING_CREATED",
       title: "Booking created",
       message: `Complete the payment to confirm your session on ${formatUtc(row.scheduled_start)}`,
     });
-    return detailOf(env.DB, row.id);
+    return detailOf(env.DB, row.id, "STUDENT");
   }
 
   await createNotification(env.DB, {
     userId: user.id,
+    bookingId: row.id,
     type: "BOOKING_CREATED",
     title: "Booking created",
     message: `Your request for the session on ${formatUtc(row.scheduled_start)} was sent to the mentor`,
   });
   await createNotification(env.DB, {
     userId: mentor.user_id,
+    bookingId: row.id,
     type: "BOOKING_CREATED",
     title: "New booking request",
     message: `A student asked for the session on ${formatUtc(row.scheduled_start)}. Accept or decline it`,
   });
   await bookingEmail(env.DB, "REQUESTED", row.id);
-  return detailOf(env.DB, row.id);
+  return detailOf(env.DB, row.id, "STUDENT");
 }
 
 export async function listBookings(env: Env, user: CurrentUser, q: ListBookingsQuery): Promise<Page<BookingResponse>> {
   let column: "student_id" | "mentor_id" = "student_id";
   let ownerId: string | null = user.id;
+  const viewer: Party = user.role === "STUDENT" ? "STUDENT" : user.role === "MENTOR" ? "MENTOR" : "ADMIN";
   if (user.role === "MENTOR") {
     column = "mentor_id";
     ownerId = await repo.findMentorIdByUser(env.DB, user.id);
   }
   if (!ownerId) return toPage([], q, 0);
   const { rows, total } = await repo.listBy(env.DB, column, ownerId, q.status ?? null, q.size, offsetOf(q));
-  return toPage(rows.map(toBookingResponse), q, total);
+  return toPage(rows.map((r) => responseFor(r, viewer)), q, total);
 }
 
 export async function getBooking(env: Env, user: CurrentUser, id: string): Promise<BookingResponse> {
-  await loadForParty(env.DB, id, user, ["STUDENT", "MENTOR", "ADMIN"]);
-  return detailOf(env.DB, id);
+  const { party } = await loadWithParty(env.DB, id, user, ["STUDENT", "MENTOR", "ADMIN"]);
+  return detailOf(env.DB, id, party);
 }
 
 export async function acceptBooking(env: Env, user: CurrentUser, id: string): Promise<BookingResponse> {
   const booking = await loadForParty(env.DB, id, user, ["MENTOR"]);
-  if (booking.status === "CONFIRMED") return detailOf(env.DB, id);
+  if (booking.status === "CONFIRMED") return detailOf(env.DB, id, "MENTOR");
   if (booking.status !== "PENDING") throw conflict("Booking is not PENDING");
 
   const latestPayment = await paymentRepo.findLatestByBookingId(env.DB, booking.id);
@@ -216,7 +236,7 @@ export async function acceptBooking(env: Env, user: CurrentUser, id: string): Pr
 
   const updated = (await repo.findById(env.DB, id))!;
   if (updated.status !== "CONFIRMED") throw conflict("Booking was cancelled or expired");
-  return detailOf(env.DB, id);
+  return detailOf(env.DB, id, "MENTOR");
 }
 
 export async function declineBooking(
@@ -234,12 +254,13 @@ export async function declineBooking(
   await recordAudit(env.DB, { userId: user.id, service: "booking", action: "BOOKING_DECLINED", entityType: "BOOKING", entityId: id });
   await createNotification(env.DB, {
     userId: booking.student_id,
+    bookingId: id,
     type: "BOOKING_CANCELLED",
     title: "Booking declined",
     message: `The mentor declined the session on ${formatUtc(booking.scheduled_start)}`,
   });
   await bookingEmail(env.DB, "DECLINED", id);
-  return detailOf(env.DB, id);
+  return detailOf(env.DB, id, "MENTOR");
 }
 
 // only the mentor moves a session directly; a student asks through a slot change request
@@ -259,7 +280,7 @@ export async function rescheduleBooking(
   return await moveBooking(env, booking, req.slotId, user.id);
 }
 
-// the old booking becomes RESCHEDULED and a new one keeps its status on the new slot
+// the old booking becomes RESCHEDULED and a new one keeps its status on the new slot; only the mentor moves it
 export async function moveBooking(env: Env, booking: BookingRow, slotId: string, actorId: string): Promise<BookingResponse> {
   if (booking.status !== "PENDING" && booking.status !== "CONFIRMED") throw conflict("Booking cannot be rescheduled");
   requireChangeWindow(booking, "rescheduled");
@@ -288,8 +309,9 @@ export async function moveBooking(env: Env, booking: BookingRow, slotId: string,
   };
 
   try {
-    const session = confirmed ? { id: newId(), meeting: await meetingFor(env, row) } : null;
-    if (!(await repo.reschedule(env.DB, booking, row, slot.version, session))) throw conflict("Slot is not available");
+    if (!(await repo.reschedule(env.DB, booking, row, slot.version, confirmed ? newId() : null))) {
+      throw conflict("Slot is not available");
+    }
   } catch (e) {
     if (e instanceof ApiError) throw e;
     if (String(e).includes("UNIQUE")) throw conflict("Slot is already booked");
@@ -308,13 +330,13 @@ export async function moveBooking(env: Env, booking: BookingRow, slotId: string,
   });
 
   const message = `The session on ${formatUtc(booking.scheduled_start)} moved to ${formatUtc(row.scheduled_start)}`;
-  await createNotification(env.DB, { userId: row.student_id, type: "BOOKING_RESCHEDULED", title: "Booking rescheduled", message });
+  await createNotification(env.DB, { userId: row.student_id, bookingId: row.id, type: "BOOKING_RESCHEDULED", title: "Booking rescheduled", message });
   const mentorUser = await mentorUserId(env.DB, row.mentor_id);
   if (mentorUser) {
-    await createNotification(env.DB, { userId: mentorUser, type: "BOOKING_RESCHEDULED", title: "Booking rescheduled", message });
+    await createNotification(env.DB, { userId: mentorUser, bookingId: row.id, type: "BOOKING_RESCHEDULED", title: "Booking rescheduled", message });
   }
   await bookingEmail(env.DB, "RESCHEDULED", row.id, { previousStart: booking.scheduled_start });
-  return detailOf(env.DB, row.id);
+  return detailOf(env.DB, row.id, "MENTOR");
 }
 
 export async function cancelBooking(
@@ -323,7 +345,7 @@ export async function cancelBooking(
   id: string,
   req: CancelBookingRequest,
 ): Promise<BookingResponse> {
-  const booking = await loadForParty(env.DB, id, user, ["STUDENT", "MENTOR"]);
+  const { booking, party } = await loadWithParty(env.DB, id, user, ["STUDENT", "MENTOR"]);
   if (booking.status !== "PENDING" && booking.status !== "CONFIRMED") throw conflict("Booking is not cancellable");
   requireChangeWindow(booking, "cancelled");
 
@@ -333,16 +355,16 @@ export async function cancelBooking(
   await recordAudit(env.DB, { userId: user.id, service: "booking", action: "BOOKING_CANCELLED", entityType: "BOOKING", entityId: id });
 
   const message = `The session on ${formatUtc(updated.scheduled_start)} was cancelled`;
-  await createNotification(env.DB, { userId: updated.student_id, type: "BOOKING_CANCELLED", title: "Booking cancelled", message });
+  await createNotification(env.DB, { userId: updated.student_id, bookingId: id, type: "BOOKING_CANCELLED", title: "Booking cancelled", message });
   const mentorUser = await mentorUserId(env.DB, updated.mentor_id);
   if (mentorUser) {
-    await createNotification(env.DB, { userId: mentorUser, type: "BOOKING_CANCELLED", title: "Booking cancelled", message });
+    await createNotification(env.DB, { userId: mentorUser, bookingId: id, type: "BOOKING_CANCELLED", title: "Booking cancelled", message });
   }
   await bookingEmail(env.DB, "CANCELLED", id, { cancelledBy: user.role === "MENTOR" ? "MENTOR" : "STUDENT" });
-  return detailOf(env.DB, id);
+  return detailOf(env.DB, id, party);
 }
 
-// every booking for the admin console, filtered on scheduled_start; no meeting link
+// every booking for the admin console, filtered on scheduled_start, with the mentor's current link and the notes
 export async function listAdminBookings(env: Env, q: AdminListBookingsQuery): Promise<Page<AdminBookingResponse>> {
   const { fromIso, toIso } = toUtcBounds(q.from, q.to);
   const { rows, total } = await repo.listForAdmin(
